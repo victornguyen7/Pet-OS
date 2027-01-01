@@ -1,0 +1,159 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+#bubble {
+  margin: 0;
+  padding: 6px 10px;
+  max-width: 190px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background: #fff;
+  color: #222;
+  font: 13px/1.3 system-ui;
+  text-align: center;
+}
+
+/* the slime is a 24 x 16 pixel grid, drawn at 5px a cell */
+#pet {
+  width: 120px;
+  height: 80px;
+  border: 0;
+  /* closed eyes on top; the open-eyed picture sits underneath so it is already loaded for the swap */
+  background: url("./closed.svg"), url("./open.svg");
+  background-size: contain;
+  display: flex;
+  justify-content: center;
+  cursor: grab;
+  position: relative;
+}
+
+/* P-2: eyes open only while a focus block runs */
+#pet.watching {
+  background-image: url("./open.svg");
+}
+
+/* Wake-up splash, from the logo design: at launch the slime naps, blinks awake, then settles
+   back to closed eyes, since nothing is being captured yet (P-2) */
+@media (prefers-reduced-motion: no-preference) {
+  #pet {
+    transform-origin: bottom;
+    animation: nap 1.2s steps(4) 2;
+  }
+
+  #pet::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: url("./open.svg") 0 0 / contain;
+    opacity: 0;
+    animation: wake 2.6s step-end;
+  }
+}
+
+@keyframes nap {
+  50% {
+    transform: scale(1, 0.96); /* no widening: the window is exactly as wide as the slime */
+  }
+}
+
+/* eyes open at 1.1s, shut at 1.5s, open again at 1.65s, shut for good at 2.6s */
+@keyframes wake {
+  42%,
+  63% {
+    opacity: 1;
+  }
+  58% {
+    opacity: 0;
+  }
+}
+
+#pet::after {
+  content: attr(data-stars);
+  position: absolute;
+  top: 52px; /* on the dark patch below the eyes */
+  color: #ffd166;
+  font-size: 14px;
+  letter-spacing: 2px;
+}
+
+/* ---- States, set as classes by main.ts. Idle and Watching are the plain slime above. ---- */
+
+/* Relaxing: something Relax is in front and no focus block runs. The slime lies down, eyes shut.
+   `scale`, `rotate` and `translate` are used on their own so they add to each other and to the splash. */
+#pet {
+  transform-origin: bottom;
+  transition: scale 0.4s;
+}
+
+#pet.relaxing {
+  scale: 1 0.72;
+}
+
+/* Headphones: audio is on. Drawn on the same 24 x 16 grid as the slime. */
+#headphones {
+  position: absolute;
+  inset: 0;
+  background: url("./headphones.svg") 0 0 / contain;
+  visibility: hidden;
+}
+
+#pet.headphones #headphones {
+  visibility: visible;
+}
+
+/* Happy: the user came back from drift. Eyes open, whatever the timer says. */
+#pet.happy {
+  background-image: url("./open.svg");
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Nudging: drift has reached the speech bubble. The slime rocks until the user is back. */
+  #pet.nudging {
+    animation: rock 1.2s ease-in-out infinite;
+  }
+
+  #pet.happy {
+    animation: hop 0.4s ease-in-out infinite;
+  }
+
+  /* the music's beat */
+  #pet.headphones:not(.nudging, .happy) {
+    animation: bob 0.9s steps(2) infinite;
+  }
+}
+
+@keyframes rock {
+  25% {
+    rotate: -4deg;
+  }
+  75% {
+    rotate: 4deg;
+  }
+}
+
+@keyframes hop {
+  50% {
+    translate: 0 -10px;
+  }
+}
+
+@keyframes bob {
+  50% {
+    translate: 0 2px;
+  }
+}
+

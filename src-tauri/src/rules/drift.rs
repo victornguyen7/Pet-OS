@@ -1,0 +1,353 @@
+//! Drift ladder (spec "Focus keeper"): while the keeper is on, time on something that is Relax makes
+//! the pet step in, a little more the longer it lasts.
+//!
+//! Step 1 after 30 s (a glance), step 2 after 2 min (a speech bubble), step 3 after 5 min (the pet sits
+//! in the way), step 4 after 10 min (the app blocks the site for 5 minutes, if the user opted in).
+
+use serde::Serialize;
+
+use super::labels::{classify, Mode, Rules, Source, Thing, GAP_SECS};
+
+const STEPS: [(i64, u8); 4] = [(30, 1), (120, 2), (300, 3), (600, 4)]; // seconds of drift -> step
+const MUSIC_GRACE: i64 = 60; // a music app or tab may be in front this long, to skip a song, before it is drift
+const ON_AFTER: i64 = 300; // seconds of Study or Work before the keeper turns on
+const OFF_AFTER: i64 = 900; // this much Relax in a row was a break: the keeper turns off
+const AWAY_SECS: i64 = 300; // no sample for this long (the lid was shut, or nobody was there) was a break too
+
+/// Feed patterns on a site that is otherwise fine: YouTube's home page, its feeds and Shorts.
+fn feed(url: Option<&str>) -> bool {
+    let Some(url) = url.and_then(|u| tauri::Url::parse(u).ok()) else { return false };
+    let youtube = url.host_str().is_some_and(|h| h == "youtube.com" || h.ends_with(".youtube.com"));
+    youtube && (matches!(url.path(), "" | "/") || url.path().starts_with("/shorts") || url.path().starts_with("/feed"))
+}
+
+/// Unknown and Private things are not drift.
+fn is_drift(front: &Thing, url: Option<&str>, rules: &Rules) -> bool {
+    classify(front, None, rules, false).0 == Some(Mode::Relax) || feed(url)
+}
+
+/// A music app or site in front: fine for a minute, drift after that.
+fn is_music(front: &Thing, rules: &Rules) -> bool {
+    classify(front, None, rules, false).1 == Some(Source::Music)
+}
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+struct DriftState {
+    step: u8,             // 0 to 4
+    seconds: i64,         // drift so far
+    what: Option<String>, // its name
+    returned: bool,       // true on the one update that ends drift the pet had spoken up about
+}
+
+#[derive(Default)]
+struct Drift {
+    since: Option<i64>,       // when this stretch of drift began
+    music_since: Option<i64>, // when a music app or tab came to the front
+    last: Option<i64>,        // when update was last called
+    step: u8,
+}
+
+impl Drift {
+    /// Called with every sample of the front app. `music` is not drift until it has been in front for
+    /// MUSIC_GRACE; the ladder starts there.
+    // shortcut: one sample that is not drift ends the stretch, so a 5-second look at the notes starts
+    // the ladder again from nothing. Let a short return keep the count if that gets gamed.
+    fn update(&mut self, now: i64, drifting: bool, what: &str, music: bool) -> DriftState {
+        if self.last.is_none_or(|last| now - last > GAP_SECS) {
+            *self = Drift::default(); // a break or a closed lid: nothing carries across it
+        }
+        self.last = Some(now);
+        self.music_since = music.then(|| self.music_since.unwrap_or(now));
+        let drifting = drifting || self.music_since.is_some_and(|since| now - since >= MUSIC_GRACE);
+        if !drifting {
+            let returned = self.step >= 2;
+            (self.since, self.step) = (None, 0);
+            return DriftState { returned, ..Default::default() };
+        }
+        let seconds = now - *self.since.get_or_insert(now);
+        self.step = STEPS.iter().rev().find(|(after, _)| seconds >= *after).map_or(0, |(_, step)| *step);
+        DriftState { step: self.step, seconds, what: Some(what.to_string()), returned: false }
+    }
+}
+
+/// What the pet follows. All but `take_break` is the "drift" event (`DriftState` in src/pet/main.ts).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub(crate) struct Watch {
+    #[serde(flatten)]
+    drift: DriftState,
+    pub(crate) on: bool,           // the keeper is on
+    pub(crate) mode: Option<Mode>, // of what is in front right now, not smoothed
+    #[serde(skip)]
+    pub(crate) take_break: bool, // true on the one update that suggests a break
+}
+
+impl Watch {
+    pub(crate) fn step(&self) -> u8 {
+        self.drift.step
+    }
+    /// Changes the name of what the user drifted to, if they did.
+    pub(crate) fn rename(&mut self, name: String) {
+        if let Some(what) = &mut self.drift.what {
+            *what = name;
+        }
+    }
+}
+
+/// Turns the focus keeper on and off by itself, and runs the ladder (Drift) while it is on.
+///
+/// On after ON_AFTER of Study or Work. Off after a break: OFF_AFTER of Relax in a row, AWAY_SECS
+/// with no sample, or the user saying they are relaxing. A break is suggested once per run.
+#[derive(Default)]
+pub(crate) struct Keeper {
+    drift: Drift,
+    last: Option<i64>,     // when update was last called
+    earned: i64,           // seconds of Study or Work since the keeper was last off
+    on_since: Option<i64>, // None while the keeper is off
+    suggested: bool,       // a break has been suggested in this run
+}
+
+/// One sample of the front app, already judged.
+struct Sample<'a> {
+    mode: Option<Mode>,
+    drifting: bool,
+    what: &'a str,
+    music: bool,
+    relax_declared: bool,
+    break_after_min: i64, // 0 or less: never suggest one
+}
+
+impl Keeper {
+    fn off(&mut self) {
+        // a fresh ladder, so a break is not answered with "welcome back"
+        *self = Keeper { last: self.last, ..Default::default() };
+    }
+
+    // shortcut: while the keeper is off, `earned` only goes up, so two minutes of work, an hour of
+    // Relax with no gap, and three more minutes turn it on. Let Relax wear `earned` down if that
+    // turns it on too easily.
+    fn update(&mut self, now: i64, s: Sample) -> Watch {
+        let gap = self.last.map_or(AWAY_SECS, |last| now - last);
+        self.last = Some(now);
+        if gap >= AWAY_SECS || s.relax_declared {
+            self.off();
+        } else if matches!(s.mode, Some(Mode::Study | Mode::Work)) && !s.drifting && !s.music && gap <= GAP_SECS {
+            self.earned += gap;
+        }
+        if self.on_since.is_none() && self.earned >= ON_AFTER {
+            self.on_since = Some(now);
+        }
+        let on = self.on_since.is_some();
+        let mut drift = self.drift.update(now, on && s.drifting, s.what, on && s.music);
+        if drift.seconds >= OFF_AFTER {
+            self.off();
+            drift = DriftState::default();
+        }
+        // the run began ON_AFTER before the keeper turned on
+        let due = self.on_since.is_some_and(|since| now - since + ON_AFTER >= s.break_after_min * 60);
+        let take_break = due && !self.suggested && s.break_after_min > 0;
+        self.suggested |= take_break;
+        Watch { drift, on: self.on_since.is_some(), mode: s.mode, take_break }
+    }
+
+    /// Called with every sample: what is in front at `now` (epoch seconds), and its address if it is a page.
+    pub(crate) fn watch(&mut self, now: i64, front: &Thing, url: Option<&str>, declared: Option<Mode>, rules: &Rules, break_after_min: i64) -> Watch {
+        let sample = Sample {
+            mode: classify(front, declared, rules, false).0,
+            drifting: is_drift(front, url, rules),
+            what: front.name(),
+            music: is_music(front, rules),
+            relax_declared: declared == Some(Mode::Relax),
+            break_after_min,
+        };
+        self.update(now, sample)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn app(name: &str, bundle_id: Option<&str>) -> Thing {
+        Thing { app: Some(name.into()), bundle_id: bundle_id.map(Into::into), domain: None }
+    }
+    fn page(domain: &str) -> Thing {
+        Thing { domain: Some(domain.into()), ..Default::default() }
+    }
+    fn state(step: u8, seconds: i64, what: Option<&str>, returned: bool) -> DriftState {
+        DriftState { step, seconds, what: what.map(Into::into), returned }
+    }
+
+    #[test]
+    fn what_counts_as_drift() {
+        let none = Rules::new();
+        let preview = app("Preview", Some("com.apple.Preview"));
+        assert!(is_drift(&page("www.reddit.com"), Some("https://www.reddit.com/r/all"), &none));
+        assert!(is_drift(&app("Steam", Some("com.valvesoftware.steam")), None, &none));
+        assert!(!is_drift(&page("canvas.school.edu"), None, &none));
+        // unknown and Private things are left alone
+        assert!(!is_drift(&preview, None, &none) && !is_drift(&app("Private", None), None, &none));
+        // the user's own answer decides, both ways
+        assert!(!is_drift(&page("reddit.com"), None, &Rules::from([("reddit.com".into(), Mode::Study)])));
+        assert!(is_drift(&preview, None, &Rules::from([("com.apple.preview".into(), Mode::Relax)])));
+    }
+
+    #[test]
+    fn youtube_feeds_but_not_videos() {
+        for url in ["https://www.youtube.com/", "https://www.youtube.com", "https://www.youtube.com/shorts/abc", "https://m.youtube.com/feed/subscriptions"] {
+            assert!(feed(Some(url)), "{url}");
+        }
+        for url in [Some("https://www.youtube.com/watch?v=abc"), Some("https://notyoutube.com/"), Some(""), None] {
+            assert!(!feed(url), "{url:?}");
+        }
+        // Shorts are drift even when the user said YouTube is for study
+        assert!(is_drift(&page("www.youtube.com"), Some("https://www.youtube.com/shorts/abc"), &Rules::from([("www.youtube.com".into(), Mode::Study)])));
+    }
+
+    #[test]
+    fn ladder() {
+        let mut drift = Drift::default();
+        let steps: Vec<u8> = (1000..1320).step_by(5).map(|t| drift.update(t, true, "reddit.com", false).step).collect();
+        // 30 s of grace, then a glance, a bubble at 2 min, sitting in the way at 5
+        assert_eq!([steps[5], steps[6], steps[23], steps[24], steps[59], steps[60]], [0, 1, 1, 2, 2, 3]);
+        assert_eq!(drift.update(1320, true, "netflix.com", false), state(3, 320, Some("netflix.com"), false));
+        // step 4 at 10 min, for the opt-in block
+        let later: Vec<u8> = (1325..1605).step_by(5).map(|t| drift.update(t, true, "netflix.com", false).step).collect();
+        assert_eq!(later[later.len() - 2..], [3, 4]);
+        // coming back is noticed once, and the next drift starts from nothing
+        assert_eq!(drift.update(1605, false, "x", false), state(0, 0, None, true));
+        assert!(!drift.update(1610, false, "x", false).returned);
+        assert_eq!(drift.update(1615, true, "reddit.com", false).step, 0);
+    }
+
+    #[test]
+    fn a_glance_is_not_celebrated_and_a_gap_resets() {
+        let mut drift = Drift::default();
+        let mut run = |from: i64, to: i64| (from..to).step_by(5).map(|t| drift.update(t, true, "x", false)).last().unwrap();
+        assert_eq!(run(0, 45).step, 1);
+        assert!(!drift.update(45, false, "x", false).returned);
+        // 3 min of drift, then a break: nothing is left of it afterwards
+        let mut run = |from: i64, to: i64| (from..to).step_by(5).map(|t| drift.update(t, true, "x", false)).last().unwrap();
+        run(100, 285);
+        assert_eq!(run(900, 905), state(0, 0, Some("x"), false));
+        run(905, 1085);
+        assert!(!drift.update(2000, false, "x", false).returned);
+    }
+
+    #[test]
+    fn music_in_front_has_a_minute_of_grace() {
+        let (spotify, none) = (app("Spotify", Some("com.spotify.client")), Rules::new());
+        assert!(is_music(&spotify, &none) && is_music(&page("music.youtube.com"), &none));
+        assert!(!is_drift(&spotify, None, &none) && !is_music(&page("www.youtube.com"), &none));
+        // the user's answer makes it plain drift
+        assert!(!is_music(&spotify, &Rules::from([("com.spotify.client".into(), Mode::Relax)])));
+        let mut drift = Drift::default();
+        // skipping a song: 55 s in front, then back, is nothing at all
+        for t in (0..60).step_by(5) {
+            assert_eq!(drift.update(t, false, "Spotify", true).step, 0);
+        }
+        assert_eq!(drift.update(60, false, "x", false), DriftState::default());
+        // left in front: drift starts at 60 s, and the ladder's own steps count from there
+        let steps: BTreeMap<i64, DriftState> = (0..185).step_by(5).map(|t| (t, drift.update(100 + t, false, "Spotify", true))).collect();
+        assert_eq!([55, 60, 85, 90, 175, 180].map(|t| steps[&t].step), [0, 0, 0, 1, 1, 2]);
+        assert_eq!((steps[&55].what.as_deref(), steps[&60].what.as_deref(), steps[&90].seconds), (None, Some("Spotify"), 30));
+    }
+
+    const STUDY: Sample = Sample { mode: Some(Mode::Study), drifting: false, what: "x", music: false, relax_declared: false, break_after_min: 50 };
+    const RELAX: Sample = Sample { mode: Some(Mode::Relax), drifting: true, ..STUDY };
+
+    /// One sample every 5 s from `start` for `secs` seconds. -> { time: state }
+    fn samples(keeper: &mut Keeper, start: i64, secs: i64, s: &Sample) -> BTreeMap<i64, Watch> {
+        (start..=start + secs).step_by(5).map(|t| (t, keeper.update(t, Sample { ..*s }))).collect()
+    }
+    /// A keeper that turned on at t=300, after samples of Study from 0.
+    fn on_keeper() -> Keeper {
+        let mut keeper = Keeper::default();
+        samples(&mut keeper, 0, 300, &STUDY);
+        keeper
+    }
+
+    #[test]
+    fn on_after_five_minutes_of_study_or_work() {
+        for mode in [Mode::Study, Mode::Work] {
+            let states = samples(&mut Keeper::default(), 0, 300, &Sample { mode: Some(mode), ..STUDY });
+            assert_eq!((states[&295].on, states[&300].on), (false, true), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn what_does_not_earn() {
+        // unknown, Private and Relax time never turn it on, and Relax is not drift while it is off
+        for s in [Sample { mode: None, ..STUDY }, Sample { mode: Some(Mode::Private), ..STUDY }, RELAX, Sample { mode: None, music: true, ..STUDY }] {
+            let last = &samples(&mut Keeper::default(), 0, 900, &s)[&900];
+            assert_eq!((last.on, last.step()), (false, 0), "{:?}", s.mode);
+        }
+        // an unknown app in the middle neither adds nor takes away
+        let mut keeper = Keeper::default();
+        samples(&mut keeper, 0, 200, &STUDY);
+        assert!(!samples(&mut keeper, 205, 195, &Sample { mode: None, ..STUDY })[&400].on);
+        let states = samples(&mut keeper, 405, 95, &STUDY);
+        assert_eq!((states[&495].on, states[&500].on), (false, true));
+    }
+
+    #[test]
+    fn the_ladder_runs_only_while_on() {
+        let mut keeper = on_keeper();
+        let last = samples(&mut keeper, 305, 120, &RELAX).remove(&425).unwrap();
+        assert_eq!((last.step(), last.on, last.drift.what.as_deref()), (2, true, Some("x")));
+        let back = keeper.update(430, STUDY);
+        assert_eq!((back.drift.returned, back.on, back.step()), (true, true, 0));
+    }
+
+    #[test]
+    fn fifteen_minutes_of_relax_was_a_break() {
+        let mut keeper = on_keeper();
+        let states = samples(&mut keeper, 305, 900, &RELAX);
+        assert_eq!((states[&1200].on, states[&1200].step()), (true, 4));
+        // the keeper lets go without a "welcome back", and the five minutes are earned again
+        assert_eq!(states[&1205], Watch { drift: DriftState::default(), on: false, mode: Some(Mode::Relax), take_break: false });
+        let states = samples(&mut keeper, 1210, 295, &STUDY);
+        assert_eq!((states[&1500].on, states[&1505].on), (false, true));
+    }
+
+    #[test]
+    fn five_minutes_away_was_a_break() {
+        // a shorter gap adds nothing and changes nothing
+        assert!(on_keeper().update(595, STUDY).on);
+        assert!(!on_keeper().update(600, STUDY).on);
+        // and a keeper that was nudging does not welcome anyone back after it
+        let mut keeper = on_keeper();
+        samples(&mut keeper, 305, 300, &RELAX);
+        assert!(!keeper.update(1000, STUDY).drift.returned);
+    }
+
+    #[test]
+    fn relax_declared_keeps_it_off() {
+        let state = on_keeper().update(305, Sample { relax_declared: true, ..RELAX });
+        assert_eq!((state.on, state.step()), (false, 0));
+        assert!(!samples(&mut Keeper::default(), 0, 900, &Sample { relax_declared: true, ..RELAX })[&900].on);
+    }
+
+    #[test]
+    fn a_break_is_suggested_once_per_run() {
+        let breaks = |states: BTreeMap<i64, Watch>| states.into_iter().filter(|(_, s)| s.take_break).map(|(t, _)| t).collect::<Vec<_>>();
+        let mut keeper = Keeper::default();
+        assert_eq!(breaks(samples(&mut keeper, 0, 3600, &STUDY)), [3000]); // 50 minutes of work
+        // away for a while, then a new run: suggested again, 50 minutes in
+        assert_eq!(breaks(samples(&mut keeper, 4000, 3100, &STUDY)), [7000]);
+        for minutes in [0, -5] {
+            assert!(breaks(samples(&mut Keeper::default(), 0, 7200, &Sample { break_after_min: minutes, ..STUDY })).is_empty(), "{minutes}");
+        }
+        // shorter than the time it takes to turn on: said as it turns on
+        assert_eq!(breaks(samples(&mut Keeper::default(), 0, 600, &Sample { break_after_min: 1, ..STUDY })), [300]);
+    }
+
+    #[test]
+    fn the_event_the_pet_reads() {
+        // `DriftState` in src/pet/main.ts; monitor.rs adds "audio"
+        let steam = app("Steam", Some("com.valvesoftware.steam"));
+        let state = Keeper::default().watch(0, &steam, None, None, &Rules::new(), 50);
+        let expected = serde_json::json!({ "step": 0, "seconds": 0, "what": null, "returned": false, "on": false, "mode": "relax" });
+        assert_eq!(serde_json::to_value(state).unwrap(), expected);
+    }
+}

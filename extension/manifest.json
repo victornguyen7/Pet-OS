@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Pet Agent",
+  "version": "0.5.0",
+  "description": "Tells the Pet Agent app which page is in front, for pages you allow. It asks once per site and remembers your answer.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAq5RSLK7pHWbwD+4q8Gp6+hyYVUw2U5kNMrybrDU9z6Jju+8XjpyaIWZobNzP3Rc8MN2BmhCNA9SlqLLKA2wzp1x7z5aJmNpRDc+ymF18yq8G5A2K/hxdbodOWcpWqLjsdFywSgfipRr8Apz45ZZtR0+S5gniZ8maO0Xocw2XR1RONrQPPTa72+3pcXWXonWHZVaYRhT/NOH3qtg0plP5/K8TU/5z5Zv0NM4/o14bP2uPeAwIQFLJKe8OKbwdxehAPK0EXhSUJ+v+s0CXH2YMGWeTJGaedrDTkIp7yd8qzLozk3b7NwRd4j5SvsqwFZl8ZdbEiBDfu/uB9kbblsnGKQIDAQAB",
+  "icons": { "128": "icon.png" },
+  "permissions": ["tabs", "storage", "nativeMessaging", "alarms", "scripting"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{ "matches": ["http://*/*", "https://*/*"], "js": ["content.js"], "run_at": "document_idle" }],
+  "action": { "default_popup": "popup.html", "default_title": "Pet Agent" }
+}
