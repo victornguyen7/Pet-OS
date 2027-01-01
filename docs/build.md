@@ -23,7 +23,7 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | 1 | Study Pet's code moved here, new identity | Done, tested by a second agent |
 | 2a | Menu bar icon, no Dock icon, Quit and Cmd+Q; issues 7 to 11 | Done, tested by other agents; hand checks wait for the user |
 | 2b | Login item, restart after a crash, one copy, off switch | Done, tested by a second agent; install waits for 2c and issues 17 and 19 |
-| 2c | Wake, stored look-away, parts recover alone; issues 17 to 19 | In progress |
+| 2c | Wake, stored look-away, parts recover alone; issues 17 to 19 | Done, tested by a second agent; install and hand checks wait for the user |
 | 3 | Notch, cards, Life, task addresses, black app | Not started |
 | 3b | Classifier and fixes | Not started |
 | 4 | Move the history, measure a day | Not started |
@@ -51,45 +51,55 @@ npm run tauri build -- --bundles app --config src-tauri/tauri.daily.conf.json   
 
 ## Needs the user
 
-Checks nobody else can do.
+Checks nobody else can do: about 20 minutes, after a build of a few minutes. The four marked **(matters most)** come first if time is short. Write down any point that fails, with its number.
 
-**Step 2a, menu bar icon and quitting.** Start the app with `npm run tauri dev`.
+**Before you start**
 
-1. Click another app and wait 5 seconds. Look at the menu bar in light and in dark mode. The slime is easy to read and has open eyes (watching). There is no Dock icon.
-2. Rest the pointer on the icon, then click it. Both say the state in words.
-3. Choose "Look away for 15 minutes". The slime is crossed out, and the menu says "Stop looking away". Choose that: the eyes are back within 5 seconds.
-4. Choose "Hide pet", then "Show pet". Do the same with `Option+Shift+P`; the menu follows.
-5. With no sound playing in Chrome, touch nothing for 6 minutes. The icon becomes an outline with closed eyes (idle).
-6. Go to another Space and choose "Open app". The window opens there, and typing works without a click. Try it once over a full-screen app, and once after minimizing the window with Cmd+M.
-7. In the window's task field, try Cmd+A, Cmd+C, Cmd+V, Cmd+X and Cmd+Z.
-8. Press Cmd+Q, open the app again, press Cmd+W, open it again and click the red close button. Each only hides the window; the pet and the icon stay, and typing goes to the app you used before. Open it again and press Cmd+H: the pet is hidden too, and "Show pet" brings it back. Try Cmd+Q once with the window in full screen too.
-9. Choose "Quit". The pet and the icon are gone. Start it again, open the app and choose "Quit Pet Agent" in the app menu, beside the Apple menu: the same.
-10. Start it again, then log out of the Mac. Terminal may ask about running processes, because it started the app; Pet Agent itself does not hold the logout up.
+- Quit Study Pet, and leave it closed until you are done: both apps use `Option+Shift+P` and `Option+Shift+L`, and both would note your day. Nothing here changes Study Pet or its data.
+- Save your work: point 9 logs you out.
 
-**Step 2b, starting and staying on.** These use the daily app, so your real login items change. Quit Study Pet first: both use `Option+Shift+P`. Build with the last command under "Commands"; macOS may ask for your password to use the signing certificate. Then, for each new build, Quit Pet Agent and run:
+**Install.** The lead built the tested app into `release/`, which git ignores, so it holds no half-finished work. In Terminal; macOS may ask for your password, to use the "Study Pet Local Signing" key.
 
 ```bash
-rm -rf "/Applications/Pet Agent.app" && ditto "src-tauri/target/release/bundle/macos/Pet Agent.app" "/Applications/Pet Agent.app"
+cd ~/PetAgent &&
+codesign --force --sign "Study Pet Local Signing" "release/Pet Agent.app" &&
+rm -rf "/Applications/Pet Agent.app" &&
+mv "release/Pet Agent.app" /Applications/
 ```
 
-Delete the copy in `src-tauri/target/release/bundle` afterwards, so you never open that one by mistake: opening it would make macOS start that copy from then on. After the checks Pet Agent starts at every login. To go back to Study Pet, turn the switch in point 8 off and Quit Pet Agent, or remove it.
+Do not open the app inside `release/`: macOS would start it from there from then on. For a newer build later, choose Quit in Pet Agent's menu before running the lines again.
 
-1. **First start.** Double-click it in Applications. One message says that it stays on, with "OK" and "Don't stay on". Choose OK. Within a few seconds the pet and the app window are there, in front, and typing works. No Dock icon appears, not even briefly. macOS may say that a background item was added. This must print `state = running`:
+**Check**
+
+1. **First start (matters most).** Open Pet Agent in Applications. One message says that it stays on and what it notes. Choose OK. The pet and the app window appear, and typing works in the window. There is no Dock icon. macOS may say that a background item was added. This prints `state = running`:
    `launchctl print gui/$(id -u)/com.hiennguyen.petagent | grep -m1 "state ="`
-2. **Double-click while running,** with the window hidden, then with another app in front, then on another Space. Each time the window comes to the front, and there is still one pet and one menu bar icon.
-3. **Forced kill.** Wait 2 minutes after the start. Put the cursor in a text in another app, run the next line in Terminal, and go on typing in the other app. The pet is back in about 10 seconds, and no letter is lost.
+2. **Icon.** Use another app for a minute. The slime in the menu bar is easy to read and has open eyes; its menu says "Watching". In the app window, "Wrap up" lists the app you used under "Apps and sites".
+3. **Hide and show.** In the app window press Cmd+Q, and open it again with "Open app" in the menu. Do the same with Cmd+W and the red button. Each only hides the window, and typing goes back to the app you used before. "Hide pet" and `Option+Shift+P` both hide and show the pet.
+4. **Open it twice.** With the window hidden, open Pet Agent in Applications again, once from another Space. The window comes to the front, and there is still one pet and one icon.
+5. **Forced kill (matters most).** At least 2 minutes after the start, choose "Look away for 15 minutes": the slime is crossed out. Run the line below, click into a text in another app and keep typing. The pet is back in about 10 seconds, no letter is lost, and the slime is still crossed out.
    `sleep 5; pkill -9 -f "Pet Agent.app/Contents/MacOS/pet-agent --resident"`
-4. **Crash loop.** Do that kill again twice, each time as soon as the pet is back. Now the icon shows trouble, and its menu says that it kept crashing. Quit and open the app: the trouble is gone.
-5. **Quit.** Choose Quit and wait a minute. It stays gone. Open it: the pet is back.
-6. **Log in again.** Quit, log out and log in. The pet is there within 3 seconds, without the app window. Then restart the Mac once: the same.
-7. **Accessibility.** Allow it from Settings, then log out and in. Settings still says "allowed", now that macOS starts the app.
-8. **Off switch.** In Settings, turn "Stay on all the time" off. The app goes on, and `~/Library/LaunchAgents/com.hiennguyen.petagent.plist` is gone. Log out and in: no pet. Open the app: the pet is there, without a question. Turn the switch on, Quit, and open it again: it stays on as before.
-9. **Saying no.** Only if you want to check it: remove everything (below), build and install it again, and choose "Don't stay on". The pet runs, and the switch in Settings is off.
+6. **Crash loop.** Choose "Stop looking away". Run that line again each time the pet is back, without a pause: after two or three times the icon shows trouble, and its menu says that it kept crashing.
+7. **Quit (matters most).** Choose Quit and wait a minute: it stays gone. Open it: the pet is back, without trouble and without a question.
+8. **Lid.** In "Wrap up", note the time of the app in front. Close the lid for 5 minutes and open it. The time has not grown by those minutes.
+9. **Log in again (matters most).** In Settings, under "Permissions", choose "Ask macOS for it" and allow Pet Agent. Then log out and in. The pet is there within about 3 seconds, without the app window, and Settings still says "allowed".
+10. **Off switch.** In Settings turn "Stay on all the time" off. The pet stays, and `ls ~/Library/LaunchAgents | grep petagent` prints nothing. Turn it on again: the line prints the file.
 
-**To remove it all again** (this deletes what Pet Agent recorded; Study Pet is not touched), choose Quit first, then run:
+**Later, in daily use**
+
+- **Calendar.** For Google sign-in, give the daily app its own copy of the client file, which only you can read, then choose "Sign in with Google" in Settings. It needs no restart.
+  `install -m 600 ~/PetAgent/google_client.json ~/Library/"Application Support"/com.hiennguyen.petagent/google_client.json`
+  Then turn Wi-Fi off and choose "Sync now": Settings shows the error. Turn it on and sync again: the error is gone.
+- **Chrome pages.** Load `extension/` as described under "Commands". It asks about each site again.
+- **A night.** Close the lid in the evening with windows open. In the morning yesterday and today show nothing for the night, and Settings shows a sync from about a minute after you opened the lid. Up to 5 minutes too much would be issue #21.
+- **Idle.** After 6 minutes without touching the Mac, and no sound in Chrome, the slime is an outline with closed eyes.
+- **Full screen.** "Open app" and Cmd+Q also work over and in a full-screen window.
+
+**Which pet starts at login.** From point 1 on, Pet Agent starts at every login. Run only one of the two day to day: with both, you get double nudges, and the one that started first has the shortcuts. To use Pet Agent, take Study Pet out of System Settings, General, Login Items, if it is listed there. To go back to Study Pet, turn "Stay on all the time" off, Quit Pet Agent and open Study Pet.
+
+**To remove it all again** (this deletes what Pet Agent recorded; Study Pet is not touched), choose Quit first, then run the lines below. An error from the first one only means that it was not loaded.
 
 ```bash
-launchctl bootout gui/$(id -u)/com.hiennguyen.petagent      # an error only means that it was not loaded
+launchctl bootout gui/$(id -u)/com.hiennguyen.petagent
 rm -f  ~/Library/LaunchAgents/com.hiennguyen.petagent.plist
 rm -rf "/Applications/Pet Agent.app" ~/Library/"Application Support"/com.hiennguyen.petagent
 rm -f  ~/Library/"Application Support"/Google/Chrome/NativeMessagingHosts/com.hiennguyen.petagent.json
@@ -97,7 +107,7 @@ rm -rf ~/Library/Caches/com.hiennguyen.petagent ~/Library/WebKit/com.hiennguyen.
 rm -f  ~/Library/Preferences/com.hiennguyen.petagent.plist
 ```
 
-The names must end in `petagent`: `com.hiennguyen.pet` is Study Pet. In Keychain Access, delete the items named `com.hiennguyen.petagent`. In System Settings, remove Pet Agent from Accessibility.
+The names must end in `petagent`: `com.hiennguyen.pet` is Study Pet. In Keychain Access, delete the items named `com.hiennguyen.petagent`. In System Settings, remove Pet Agent from Accessibility. In Chrome, remove the extension.
 
 ## Log
 
@@ -153,3 +163,18 @@ The names must end in `petagent`: `com.hiennguyen.pet` is Study Pet. In Keychain
   - **Seen:** the first start hands over in about a second. Quit ends with code 0 and nothing comes back. After a kill, a real-looking memory fault and a panic it is started again, and the app in front stayed in front. The third quick start went without the Chrome link; Quit and opening again ended that. A double-click during the wait for a restart, a moved app, a damaged file, the switch turned on and off from the page, and a launchd that refuses or is late each left one pet. After "Don't stay on" it does not ask again.
   - **Corrected above:** the removal steps left three things behind, and point 9 needs a new build.
   - **Not checked:** the real launchd, a login, a logout, the messages by eye, signing, and a release build.
+- **Dec 31, 2026 · builder, step 2c:** wake (A-9, in the new `src-tauri/src/wake.rs`), stored look-away (A-10) and a second try for a failed fetcher (A-11). #17, #18 and #19 fixed, waiting for a test. No new crate. New: #21 (low).
+  - **Wake:** the minute loop and the sync go on at once. A feed that cannot be reached in the first try after a wake or a start, or because the Mac slept during the download, keeps its last status and is tried again after 15 seconds. "Sync now" still shows an error at once.
+  - **Time asleep:** sleeps of 15 seconds or less were counted, because samples that close are joined. Now nothing is noted in the 15 seconds after the Mac falls asleep. A gap in the samples also no longer brings the keeper's break suggestion closer; this includes gaps without sleep, such as Pet Agent's own window in front.
+  - **Fetcher:** a process that fails twice shows as that source's error, and the trouble icon follows the one-day rule of step 2a. One that hangs twice holds the sync up for 4 minutes. Google sign-in is not tried twice.
+  - **Checks:** `cargo test`: 84 passed, 0 failed, 2 skipped; 6 are new. `npm run build` passes. The dev app ran 33 seconds without an error.
+  - **Seen with temporary test code, since removed:** posting macOS's two notifications in the running app woke both loops at once. An address that cannot be reached got its error only at the second try, 15 seconds later. A look-away stored 5 days ahead became 15 minutes, held over 3 forced restarts, and nothing was noted meanwhile. The third quick start went without the Chrome link and the sync; a tenth ended with code 0, with a stand-in for its message.
+  - **Slip:** one run put the made-up feed address in the dev app's Keychain. Its dates showed that this run had made the item, and it was deleted.
+  - **Not checked:** a real sleep and wake, the messages by eye, a fetcher process that really crashes (only the rule for the second try is tested), noting in the dev run (nobody had used the Mac for 5 minutes, so nothing was noted), and a release build.
+- **Dec 31, 2026 · tester, step 2c:** works as asked; a real sleep is still unchecked. #17, #18 and #19 are closed. New: #22 and #23 (low). "Needs the user" is now one list for 2a, 2b and 2c, so older entries that name its points no longer match it.
+  - **Checks:** `cargo test`: 84 passed, 0 failed, 2 skipped. `npm run build` passes. The dev app ran 75 seconds while the user was working: 2 app rows with 66 seconds, and it never came to the front. No private data or secret in the diff and the new file.
+  - **Time asleep,** calculated for sleeps of 5, 10 and 20 s, 4 minutes and 8 hours over midnight: none is counted, and at most 20 s awake are lost. A sleep that is called off costs at most 25 s. If "will sleep" never came, a sleep of up to about 15 s could be counted (seen with 5 s, not with 20 s).
+  - **Against Study Pet's keeper,** 3000 made-up runs: everything is the same except the break suggestion, which comes later after a gap and never earlier. Accepted: only gaps of 16 seconds to 5 minutes count, and it is then closer to 50 minutes of work. The files for labels and streaks are the same.
+  - **How:** a copy of the app with its own identity, home folder and stand-ins for the Keychain, the messages and `launchctl`, and macOS's two notifications posted inside it.
+  - **Seen in it:** five wakes at once gave two syncs, one after the other. Wakes and "Sync now" during a hanging download waited their turn. A process that hangs or crashes ran exactly twice, an error answer once. Quit during a hang took under a second. Look-away held over a forced kill, ended on time, and noted nothing, also after a wake. The tenth quick start ended with code 0, and the next one counted from 1.
+  - **Not checked:** a real sleep and login, the messages and the icon by eye, real keys, the Chrome link and a page during look-away (only read in the code), signing, and a release build.

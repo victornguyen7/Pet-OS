@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::browser::{idle_secs, nobody_there, paused, GAP_SECS};
 use crate::db::{lock, Db};
 use crate::rules::{drift::{Keeper, Watch}, labels::Thing};
+use crate::wake::{just_slept, slept_at};
 
 // ---- Front app (C-1, C-3): which app is in front, and for how long ----
 //
@@ -198,7 +199,7 @@ pub(crate) fn start(app: AppHandle) {
             crate::tray::refresh(&app); // first, so it follows every sample, also one that ended early
             std::thread::sleep(std::time::Duration::from_secs(SAMPLE_SECS));
             let now = chrono::Utc::now().timestamp();
-            if paused(now) {
+            if paused(now) || just_slept(now, slept_at()) {
                 continue;
             }
             // sound is noted whatever is in front, and with nobody at the keyboard: music plays on

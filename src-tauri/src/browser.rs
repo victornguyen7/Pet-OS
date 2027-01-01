@@ -10,7 +10,8 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::db::{lock, Db};
+use crate::db::{lock, setting, Db};
+use crate::wake::{just_slept, slept_at};
 
 // ---- Pages from the Chrome extension (C-1): address, title and time, for pages the user allowed ----
 //
@@ -42,7 +43,9 @@ const AWAY_SECS: i64 = 15 * 60;
 
 /// Nothing is noted while the pet has been told to look away.
 pub(crate) fn paused(now: i64) -> bool {
-    now < AWAY_UNTIL.load(Ordering::Relaxed)
+    // never more than 15 minutes ahead: a clock set back must not blind the pet for days
+    let limit = now + AWAY_SECS;
+    now < AWAY_UNTIL.fetch_min(limit, Ordering::Relaxed).min(limit)
 }
 
 /// With no key, click or pointer move for this long, nobody is taken to be at the laptop.
@@ -79,9 +82,35 @@ pub(crate) fn look_away(now: i64) -> i64 {
     until
 }
 
-/// The same, and the pet hears until when (epoch seconds); 0 means it is watching again.
+/// The same, stored for the next start, and the pet hears until when (epoch seconds); 0 means it is watching again.
 pub(crate) fn toggle_away(app: &AppHandle) -> tauri::Result<()> {
-    app.emit("away", look_away(chrono::Utc::now().timestamp()))
+    let until = look_away(chrono::Utc::now().timestamp());
+    if let Err(e) = save_away(&lock(&app.state::<Db>().0), until) {
+        eprintln!("looking away is not stored: {e}"); // it still holds until the app ends
+    }
+    app.emit("away", until)
+}
+
+pub(crate) fn save_away(conn: &Connection, until: i64) -> rusqlite::Result<()> {
+    if until == 0 {
+        conn.execute("DELETE FROM setting WHERE key = 'away_until'", [])?;
+    } else {
+        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('away_until', ?1)", [until.to_string()])?;
+    }
+    Ok(())
+}
+
+/// What is left at `now` of a look-away stored as `saved`: until when, 0 if it is over. At most 15 minutes.
+fn still_away(saved: Option<&str>, now: i64) -> i64 {
+    let until = saved.and_then(|s| s.parse().ok()).unwrap_or(0);
+    if until > now { until.min(now + AWAY_SECS) } else { 0 }
+}
+
+/// A-10: looks away again if the last run ended while it did. Called before anything can note something.
+pub(crate) fn resume_away(conn: &Connection, now: i64) -> rusqlite::Result<()> {
+    let until = still_away(setting(conn, "away_until")?.as_deref(), now);
+    AWAY_UNTIL.store(until, Ordering::Relaxed);
+    save_away(conn, until) // without a time that was too far away, or one that is over
 }
 
 /// The app's end of the link to the extension, for the one thing the app says after hello.
@@ -211,7 +240,7 @@ fn serve(app: &AppHandle, mut stream: UnixStream) {
             *lock(&FRONT_PAGE) = None; // until this sample names a page that may be kept
         }
         // a page is only sent while Chrome has the keyboard, so sound here is sound in the app in front
-        if private || paused(now) || nobody_there(idle_secs(), audio_on(now)) {
+        if private || paused(now) || just_slept(now, slept_at()) || nobody_there(idle_secs(), audio_on(now)) {
             return;
         }
         let (Some(url), Some(title)) = (message["url"].as_str(), message["title"].as_str()) else { return };

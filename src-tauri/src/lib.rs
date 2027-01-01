@@ -1,5 +1,6 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::{Emitter, Manager, WindowEvent};
 
@@ -37,7 +38,9 @@ mod tasks;
 use tasks::take_reminder;
 
 mod feeds;
-use feeds::{move_feed_urls_to_keychain, sync_feeds};
+use feeds::move_feed_urls_to_keychain;
+
+mod wake;
 
 /// What the binary does with `--fetch`: one download, in a process of its own.
 pub fn fetch() {
@@ -54,6 +57,14 @@ pub fn open() {
 
 fn context() -> tauri::Context {
     tauri::generate_context!()
+}
+
+/// dev builds keep pet.db in the project root, where it is easy to inspect; release builds use the OS app data dir
+fn data_dir(app: &tauri::AppHandle) -> tauri::Result<PathBuf> {
+    if cfg!(debug_assertions) {
+        return Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+    }
+    app.path().app_data_dir()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -81,28 +92,18 @@ pub fn run() {
             // the windows are made by now; see the end of this function
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            // dev builds keep pet.db in the project root, where it is easy to inspect;
-            // release builds use the OS app data dir
-            let dir = if cfg!(debug_assertions) {
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
-            } else {
-                app.path().app_data_dir()?
-            };
+            let dir = data_dir(app.handle())?;
             let file = dir.join("pet.db");
             let opened = std::fs::create_dir_all(&dir).map_err(Into::into).and_then(|()| db::open(&file));
             let conn = opened.unwrap_or_else(|e| {
                 eprintln!("could not open the database: {e}");
                 #[cfg(target_os = "macos")]
-                windows::message("Pet Agent can't open your data", &db::open_failed_text(&*e, &file), None);
+                {
+                    launch::forget_starts(&dir); // not a crash
+                    windows::message("Pet Agent can't open your data", &db::open_failed_text(&*e, &file), None);
+                }
                 std::process::exit(0) // any other code makes launchd start the app again, in a loop
             });
-            // A-11: after crashes in a row the parts below that the pet can do without stay off. A dev build is
-            // stopped and started all the time, so it counts only when started as launchd would
-            #[cfg(target_os = "macos")]
-            if (resident || !cfg!(debug_assertions)) && launch::keeps_crashing(&dir, chrono::Utc::now().timestamp()) {
-                eprintln!("started again and again: the Chrome link and the sync stay off");
-                launch::FEWER_PARTS.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
             #[cfg(target_os = "macos")]
             let fewer_parts = launch::FEWER_PARTS.load(std::sync::atomic::Ordering::Relaxed);
             #[cfg(not(target_os = "macos"))]
@@ -112,7 +113,14 @@ pub fn run() {
             if let Err(e) = move_feed_urls_to_keychain(&conn, &app.config().identifier) {
                 eprintln!("feed addresses not moved to the Keychain: {e}");
             }
+            // A-10: before the Chrome link and the monitor, which would note something
+            #[cfg(unix)]
+            if let Err(e) = browser::resume_away(&conn, chrono::Utc::now().timestamp()) {
+                eprintln!("stored look-away not read: {e}");
+            }
             app.manage(Db(Mutex::new(conn)));
+            #[cfg(target_os = "macos")]
+            wake::start();
             // pages from the Chrome extension; the pet works without them
             #[cfg(unix)]
             if !fewer_parts {
@@ -129,11 +137,12 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             monitor::start(app.handle().clone());
 
-            // once a minute: reminders, questions, and the streak, so "today" rolls over at midnight
+            // once a minute, and as the Mac wakes: reminders, questions, and the streak, so "today" rolls over at midnight
             // while the pet stays open
             let handle = app.handle().clone();
+            let woken = wake::on_wake();
             std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_secs(60));
+                wake::wait(&woken, Duration::from_secs(60));
                 // a task that has become due soon is mentioned by the pet, but never while the keeper
                 // is on: it waits, unmarked, and the first check after the user stops picks it up
                 if !modes::KEEPER_ON.load(std::sync::atomic::Ordering::Relaxed) {
@@ -154,15 +163,20 @@ pub fn run() {
                 }
             });
 
-            // import the saved feeds at launch, then every half hour
-            // ponytail: thread::sleep does not count time asleep, so after the lid opens the next sync
-            // can be up to 30 minutes away. "Sync now" in Settings covers it; sync on wake if that hurts.
+            // import the saved feeds at launch, then every half hour and as the Mac wakes (A-9). Just after a
+            // wake, or a login, the network may not be back: a feed that cannot be reached then is tried
+            // again after 15 seconds, and only that second try can show an error
             let handle = app.handle().clone();
-            std::thread::spawn(move || while !fewer_parts {
-                if let Err(e) = sync_feeds(&handle) {
-                    eprintln!("feed sync failed: {e}");
+            let woken = wake::on_wake();
+            std::thread::spawn(move || {
+                let mut waking = true;
+                while !fewer_parts {
+                    let again = feeds::sync(&handle, waking).unwrap_or_else(|e| {
+                        eprintln!("feed sync failed: {e}");
+                        false
+                    });
+                    waking = wake::wait(&woken, Duration::from_secs(if again { 15 } else { 30 * 60 }));
                 }
-                std::thread::sleep(std::time::Duration::from_secs(30 * 60));
             });
 
             // P-1: one shortcut hides/shows the pet. PR-3: another makes it look away for 15 minutes.
@@ -243,6 +257,26 @@ pub fn run() {
         ])
         .build(context())
         .expect("error while running tauri application");
+    // A-11: a second copy has ended by now, and the windows are not made yet, so a crash there counts too. A dev
+    // build is stopped and started all the time, so it counts only when started as launchd would
+    #[cfg(target_os = "macos")]
+    if let (true, Ok(dir)) = (resident || !cfg!(debug_assertions), data_dir(app.handle())) {
+        let _ = std::fs::create_dir_all(&dir); // db::open says what is wrong
+        let count = launch::count_start(&dir, chrono::Utc::now().timestamp());
+        if count >= launch::GIVE_UP {
+            launch::forget_starts(&dir); // opening it again is a fresh try
+            windows::message(
+                "Pet Agent keeps crashing",
+                "It kept ending by itself soon after it started, so it has stopped.\n\nOpen it again to try once more. If this goes on, install the newest Pet Agent.",
+                None,
+            );
+            std::process::exit(0) // any other code makes launchd start it again
+        }
+        if count >= launch::TOO_MANY {
+            eprintln!("started again and again: the Chrome link and the sync stay off");
+            launch::FEWER_PARTS.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     // no Dock icon: the pet and the menu bar icon are the way in. Set before the app runs, or it would flash.
     // Each new web view brings its app to the front (wry), and macOS refuses that only to an app that is
     // "prohibited". So one that macOS started is, until the windows are made: the keyboard stays where the user types
@@ -405,6 +439,23 @@ mod tests {
         assert!(browser::paused(t + 899) && !browser::paused(t + 900));
         assert_eq!(browser::look_away(t + 10), 0);
         assert!(!browser::paused(t + 11));
+
+        // A-10: a crash in the middle: the next start looks away for what is left
+        let stored = || setting(&conn, "away_until").unwrap();
+        browser::save_away(&conn, t + 900).unwrap();
+        browser::resume_away(&conn, t + 300).unwrap();
+        assert!(browser::paused(t + 899) && !browser::paused(t + 900));
+        // the clock was set back by days, before the start or while it runs: 15 minutes at most
+        browser::save_away(&conn, t + 500_000).unwrap();
+        browser::resume_away(&conn, t).unwrap();
+        assert_eq!(stored(), Some((t + 900).to_string()));
+        assert!(browser::paused(t - 500_000) && !browser::paused(t - 500_000 + 900));
+        // over since, damaged, or turned off: it watches, and nothing stays stored
+        for saved in [(t - 1).to_string(), "soon".into(), "0".into()] {
+            conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('away_until', ?1)", [&saved]).unwrap();
+            browser::resume_away(&conn, t).unwrap();
+            assert_eq!((browser::paused(t), stored()), (false, None), "{saved}");
+        }
 
         // nobody at the keyboard for 5 minutes ends the noting, unless Chrome is in front playing sound
         assert!(!browser::nobody_there(299.0, false) && browser::nobody_there(300.0, false));

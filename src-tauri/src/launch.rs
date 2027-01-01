@@ -113,7 +113,10 @@ pub(crate) fn launcher(label: &str) {
     let ask = || {
         crate::windows::message(
             "Pet Agent stays on all the time",
-            "It starts when you log in, and comes back by itself after a crash. You can turn this off in Settings.",
+            "It starts each time you log in, and comes back by itself after a crash.\n\n\
+             While it is open, it notes which apps you use and the Chrome pages you allow, so it can show you your day. \
+             These notes stay on this Mac.\n\n\
+             You can turn \"Stay on all the time\" off in Pet Agent's Settings.",
             Some(("OK", "Don't stay on")),
         )
     };
@@ -125,6 +128,13 @@ pub(crate) fn launcher(label: &str) {
     let handed_over = hand_over(&agent, launchctl, || UnixStream::connect(&socket).is_ok(), || std::thread::sleep(Duration::from_millis(100)));
     if let Err(e) = handed_over {
         eprintln!("Pet Agent cannot stay on: {e}");
+        crate::windows::message(
+            "Pet Agent can't stay on all the time",
+            "The file that makes macOS start it could not be saved, so it will not start at login or come back after a crash. \
+             Until you quit, it works as usual.\n\n\
+             To try again, turn on \"Stay on all the time\" in Pet Agent's Settings.",
+            None,
+        );
     }
 }
 
@@ -187,7 +197,9 @@ pub(crate) fn asks_for_window(args: &[String]) -> bool {
 /// launchd starts a crashed app again at once, or 10 s after the last start: this is a minute, and some room.
 const SOON_SECS: i64 = 90;
 /// At this start in a row, the optional parts stay off.
-const TOO_MANY: i64 = 3;
+pub(crate) const TOO_MANY: i64 = 3;
+/// At this one the app gives up, with a message, instead of crashing every 10 seconds for ever.
+pub(crate) const GIVE_UP: i64 = 10;
 
 /// This run goes without the optional parts: the Chrome link and the feed sync.
 pub(crate) static FEWER_PARTS: AtomicBool = AtomicBool::new(false);
@@ -205,14 +217,14 @@ fn starts_file(dir: &Path) -> PathBuf {
     dir.join("pet.db.starts")
 }
 
-/// Counts this start. True if the app keeps crashing and should start with fewer parts.
-pub(crate) fn keeps_crashing(dir: &Path, now: i64) -> bool {
+/// Counts this start: how many in a row it makes.
+pub(crate) fn count_start(dir: &Path, now: i64) -> i64 {
     let file = starts_file(dir);
     let count = starts(&fs::read_to_string(&file).unwrap_or_default(), now);
     if let Err(e) = fs::write(&file, format!("{count} {now}")) {
         eprintln!("start not counted: {e}");
     }
-    count >= TOO_MANY
+    count
 }
 
 /// The app was ended on purpose.
@@ -315,6 +327,10 @@ mod tests {
         assert_eq!(pauses.get(), 100);
         run(&moved, usize::MAX, usize::MAX);
         assert_eq!(pauses.get(), 30);
+        // the file cannot be written: an error for the user (#19), and macOS is not asked for anything
+        fs::remove_dir_all(home.join("Library/LaunchAgents")).unwrap();
+        fs::write(home.join("Library/LaunchAgents"), "in the way").unwrap();
+        assert!(hand_over(&moved, |_| panic!("no file to start"), || false, || ()).is_err());
         fs::remove_dir_all(&home).unwrap();
     }
 
@@ -333,9 +349,11 @@ mod tests {
 
         let dir = home("starts");
         fs::create_dir_all(&dir).unwrap();
-        assert_eq!([0, 10, 20, 30].map(|now| keeps_crashing(&dir, now)), [false, false, true, true]);
-        forget_starts(&dir); // Quit
-        assert!(!keeps_crashing(&dir, 40));
+        // a crash every 10 seconds: fewer parts from the third start on, and the tenth gives up
+        let counts: Vec<i64> = (0..10).map(|n| count_start(&dir, n * 10)).collect();
+        assert_eq!((counts[1] < TOO_MANY, counts[2], counts[8] < GIVE_UP, counts[9]), (true, TOO_MANY, true, GIVE_UP));
+        forget_starts(&dir); // Quit, or gave up
+        assert_eq!(count_start(&dir, 100), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

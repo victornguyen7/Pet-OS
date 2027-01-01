@@ -26,3 +26,6 @@ chrome-host.sh
 
 # the file Google gives for a sign-in client, under its download name
 client_secret*.json
+
+# a tested app, ready to install
+/release/

@@ -71,6 +71,7 @@ src-tauri/src/
   lib.rs                startup, loops, list of commands
   launch.rs             NEW  LaunchAgent file, hand-over, crash counter
   tray.rs               NEW  menu bar icon
+  wake.rs               NEW  sleep and wake notifications, for the loops
   notch.rs              NEW  the only code that talks to AppKit about the panels
   cards.rs              NEW  stores cards, tells the windows
   classifier.rs         NEW  loads the weights, scores one page
@@ -119,7 +120,7 @@ sequenceDiagram
 - **Cmd+Q needs its own menu.** Tauri's ready-made Quit item ends the app directly, without the event that could stop it. The app menu therefore gets its own item on Cmd+Q that hides the window (A-6), and a "Quit Pet Agent" without a shortcut (A-4).
 - **Hiding the window gives the keyboard back.** The pet is still a window of the app, so macOS would keep the app in front. `hide_panel` therefore hides the whole app and shows it again without activating it; a pet the user hid stays hidden.
 - **A panic in any thread ends the app,** because release builds use `panic = "abort"`. That is wanted: macOS restarts it clean.
-- **Crash loop.** A small file, `pet.db.starts`, holds how many starts in a row came within 90 seconds of the one before. At 3, the app starts without the Chrome link and the sync, and the icon says so (A-11). Quit clears it.
+- **Crash loop.** A small file, `pet.db.starts`, holds how many starts in a row came within 90 seconds of the one before. At 3, the app starts without the Chrome link and the sync, and the icon says so (A-11). At 10 it shows a message and ends with code 0, so macOS leaves it. The count is made before the windows are, and Quit clears it.
 - **A restart must not take the keyboard.** Each new web view brings its app to the front, so a copy started by launchd is a "prohibited" app until its windows are made.
 
 ## Inside the running app
@@ -128,12 +129,13 @@ sequenceDiagram
 | --- | --- | --- |
 | Main | On events | Windows, tray, AppKit calls, ordinary commands |
 | Monitor | Every 5 s | Front app, gate, sound, keeper |
-| Minute loop | Every 60 s | Cards that are due, finished days, streak |
+| Minute loop | Every 60 s, on wake | Cards that are due, finished days, streak |
 | Sync | At launch, every 30 min, on wake, on "Sync now" | Runs the fetcher once per source |
 | Chrome link | On each message | One thread per connected Chrome profile |
 
-- **Wake (A-9):** macOS's "did wake" notification pokes the sync and minute threads through a channel. They wait on that channel instead of sleeping.
-- **Look-away (A-10):** its end time is in `setting` and is read before the monitor starts.
+- **Wake (A-9):** macOS's "did wake" notification pokes the sync and minute threads through a channel. They wait on that channel, with a time limit, instead of sleeping. A feed that cannot be reached right after a wake or a start keeps its last status and is tried once more after 15 seconds; only then is the error shown.
+- **Time asleep:** samples more than 15 seconds apart are never joined, and none is taken in the 15 seconds after "will sleep". So a sleep is never inside a span, however short it was.
+- **Look-away (A-10):** its end time is in `setting` (`away_until`) and is read before the monitor and the Chrome link start. It is never more than 15 minutes ahead, also if the clock was set back.
 - **One lock on the database,** held for one statement or transaction at a time.
 - **Never wait for the main thread while holding that lock.** Ordinary commands run on the main thread and may be waiting for the same lock, so the app would freeze.
 
@@ -221,7 +223,7 @@ stateDiagram-v2
 
 ### 4. A feed sync
 
-The same as Study Pet: one fetcher process per source, 2 minutes at most, one transaction per source. An error stores nothing and shows on that source only. New: a task may bring a page address.
+The same as Study Pet: one fetcher process per source, 2 minutes at most, one transaction per source. A process that cannot start, crashes or hangs is run once more (A-11); an answer that is an error is not. An error stores nothing and shows on that source only. New: a task may bring a page address.
 
 ## The notch window
 
@@ -301,7 +303,7 @@ A fix or a new app rule empties `day_total`, so finished days are counted again.
 | --- | --- | --- |
 | The app crashes | The pet is back in about 10 s | launchd restarts it; waiting cards are in the database |
 | It crashes at every start | The icon shows trouble | Starts with fewer parts after 3 tries |
-| A download fails or hangs | That source's error and last good sync | The fetcher is ended; the next sync tries again |
+| A download fails or hangs | That source's error and last good sync | The fetcher is ended and run once more; after that the next sync tries again |
 | Chrome or the extension is closed | Apps are still noted, pages are not | The extension tries again every 30 s |
 | No Accessibility permission | Settings explains it | Password fields outside Chrome are not detected |
 | No model file | More time is "unknown" | The rules decide alone |

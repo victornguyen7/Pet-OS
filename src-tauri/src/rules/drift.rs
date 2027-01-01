@@ -133,6 +133,9 @@ impl Keeper {
         } else if matches!(s.mode, Some(Mode::Study | Mode::Work)) && !s.drifting && !s.music && gap <= GAP_SECS {
             self.earned += gap;
         }
+        if gap > GAP_SECS {
+            self.on_since = self.on_since.map(|since| since + gap); // a nap does not bring the break suggestion closer
+        }
         if self.on_since.is_none() && self.earned >= ON_AFTER {
             self.on_since = Some(now);
         }
@@ -335,6 +338,10 @@ mod tests {
         assert_eq!(breaks(samples(&mut keeper, 0, 3600, &STUDY)), [3000]); // 50 minutes of work
         // away for a while, then a new run: suggested again, 50 minutes in
         assert_eq!(breaks(samples(&mut keeper, 4000, 3100, &STUDY)), [7000]);
+        // four minutes asleep in the middle are no work: the break comes four minutes later
+        let mut keeper = on_keeper();
+        assert!(breaks(samples(&mut keeper, 305, 695, &STUDY)).is_empty());
+        assert_eq!(breaks(samples(&mut keeper, 1240, 3000, &STUDY)), [3240]);
         for minutes in [0, -5] {
             assert!(breaks(samples(&mut Keeper::default(), 0, 7200, &Sample { break_after_min: minutes, ..STUDY })).is_empty(), "{minutes}");
         }

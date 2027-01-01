@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::db::{lock, setting, DataDir, Db, Syncing};
-use crate::fetcher::{run_fetcher, Client, Request, MAX_BYTES};
+use crate::fetcher::{run_fetcher, twice, unreachable, Client, Request, MAX_BYTES};
 use crate::keychain::{keychain_delete, keychain_get, keychain_set};
 
 // ---- Imports: feeds parsed by ics.rs, in the fetcher's process ----
@@ -274,9 +274,20 @@ pub(crate) fn save_feed_status(conn: &Connection, source: &str, mut status: Valu
     Ok(())
 }
 
+/// Whether an answer without a network says nothing about the feed yet: the Mac is just `waking`, or it slept
+/// during this download.
+fn too_early(reply: &Value, waking: bool, started: i64, slept_at: i64) -> bool {
+    unreachable(reply) && (waking || slept_at >= started)
+}
+
+pub(crate) fn sync_feeds(app: &AppHandle) -> Result<(), String> {
+    sync(app, false).map(drop)
+}
+
 /// Downloads every saved feed and stores it, then tells the windows with a "tasks" event.
 /// The database is not locked while the fetcher is on the network.
-pub(crate) fn sync_feeds(app: &AppHandle) -> Result<(), String> {
+/// True if a feed was left as it was because the network is not back yet: the caller tries again soon.
+pub(crate) fn sync(app: &AppHandle, waking: bool) -> Result<bool, String> {
     let syncing = app.state::<Syncing>();
     let _one_at_a_time = lock(&syncing.0);
     let db = app.state::<Db>();
@@ -299,8 +310,14 @@ pub(crate) fn sync_feeds(app: &AppHandle) -> Result<(), String> {
     if signed_in {
         requests.push(("google", google_account(app)));
     }
+    let mut again = false;
     for (source, request) in requests {
-        let reply = request.and_then(|request| run_fetcher(&request));
+        let started = chrono::Utc::now().timestamp();
+        let reply = request.and_then(|request| twice(|| run_fetcher(&request)));
+        if reply.as_ref().is_ok_and(|reply| too_early(reply, waking, started, crate::wake::slept_at())) {
+            again = true;
+            continue;
+        }
         let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
         let conn = lock(&db.0);
         let status = match reply {
@@ -309,7 +326,8 @@ pub(crate) fn sync_feeds(app: &AppHandle) -> Result<(), String> {
         };
         save_feed_status(&conn, source, status).map_err(|e| e.to_string())?;
     }
-    app.emit("tasks", ()).map_err(|e| e.to_string())
+    app.emit("tasks", ()).map_err(|e| e.to_string())?;
+    Ok(again)
 }
 
 #[tauri::command]
@@ -404,4 +422,19 @@ pub(crate) fn events_today(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
 #[tauri::command]
 pub(crate) fn list_events(db: State<Db>) -> Result<Vec<Value>, String> {
     events_today(&lock(&db.0)).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_network_that_is_not_back_yet_is_no_feed_error() {
+        let (offline, refused) = (json!({ "error": "could not reach that address" }), json!({ "error": "the server answered 404" }));
+        assert!(too_early(&offline, true, 1000, 0)); // just woken
+        assert!(too_early(&offline, false, 1000, 1005)); // the lid was closed during the download
+        assert!(!too_early(&offline, false, 1000, 900)); // really offline: shown
+        assert!(!too_early(&refused, true, 1000, 1005)); // the network is there
+        assert!(!too_early(&json!({ "ok": [] }), true, 1000, 1005));
+    }
 }

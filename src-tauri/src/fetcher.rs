@@ -74,6 +74,20 @@ pub(crate) fn run_fetcher(request: &Request) -> Result<Value, String> {
     }
 }
 
+/// A-11: runs it once more if the process failed: it could not start, crashed or hung. An answer that is an error,
+/// such as a wrong address or a refused sign-in, comes from a process that worked, and is not asked for again.
+pub(crate) fn twice<T>(mut run: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    run().or_else(|e| {
+        eprintln!("{e}; trying once more");
+        run()
+    })
+}
+
+/// Whether the reply says that there was no network: the two "could not reach" errors below.
+pub(crate) fn unreachable(reply: &Value) -> bool {
+    reply["error"].as_str().is_some_and(|error| error.starts_with("could not reach"))
+}
+
 /// The app waits on this process while it holds its sync lock, so the process must end, even when it is
 /// stuck on a server that sends a byte at a time.
 fn end_after(limit: Duration) {
@@ -424,6 +438,32 @@ mod tests {
         };
         assert_eq!(sign_in("code=CODE"), Ok(json!({ "refresh_token": "NEWTOKEN" })));
         assert_eq!(sign_in("error=access_denied"), Err("Sign-in was not completed".into()));
+    }
+
+    #[test]
+    fn a_failed_process_is_tried_once_more_and_an_error_reply_is_not() {
+        let run = |replies: &[Result<Value, String>]| {
+            let mut calls = 0;
+            let last = twice(|| {
+                calls += 1;
+                replies[calls - 1].clone()
+            });
+            (calls, last)
+        };
+        let (good, refused, crash) = (Ok(json!({ "ok": [] })), Ok(json!({ "error": "the server answered 404" })), Err("the task fetcher failed".to_string()));
+        assert_eq!(run(&[good.clone()]), (1, good.clone()));
+        assert_eq!(run(&[refused.clone()]), (1, refused));
+        assert_eq!(run(&[crash.clone(), good.clone()]), (2, good));
+        assert_eq!(run(&[crash.clone(), crash.clone()]), (2, crash));
+    }
+
+    #[test]
+    fn only_a_missing_network_is_unreachable() {
+        assert!(unreachable(&feed(SECRET, &|_, _, _| Err(HttpError::Unreachable))));
+        assert!(unreachable(&account(&|_, _, _| Err(HttpError::Unreachable))));
+        assert!(!unreachable(&feed(SECRET, &|_, _, _| Err(HttpError::Status(404)))));
+        assert!(!unreachable(&account(&|_, _, _| Err(HttpError::Status(400)))));
+        assert!(!unreachable(&feed(SECRET, &|_, _, _| Ok(CANVAS.into()))));
     }
 
     #[test]
