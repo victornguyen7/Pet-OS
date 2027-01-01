@@ -63,7 +63,8 @@ Step 1 copies Study Pet's folders. New files are marked.
 
 ```text
 src/                    windows, TypeScript, no state of their own
-  pet/                  one page for both of the pet's windows: the strip in the notch, and the middle of the screen
+  card.ts               NEW  a card as Rust sends it, and the one call that answers it
+  pet/                  one page for the pet's three windows: the strip in the notch, and in the middle of the screen a card and the pet
   panel/                the app window; becomes app/ with Day, Tasks, Wrap up, Settings in step 3.4
 src-tauri/src/
   main.rs               picks a role: --fetch, --resident or launcher
@@ -81,7 +82,7 @@ src-tauri/src/
   rules/
     labels.rs  drift.rs  streaks.rs  quick_add.rs
     pet.rs              NEW  how the pet looks, what it says, and whether it is in the notch or the middle
-    cards.rs            NEW  which card, and when
+    cards.rs            NEW  which card, when, and what it says
 extension/              Chrome, with its own ID and host name
 training/               Python, never needed to run the app
 ```
@@ -146,19 +147,20 @@ Windows call **commands**; the core sends **events**. Study Pet's commands stay,
 | New command | For |
 | --- | --- |
 | `place_notch(width, below)` | Sizes the strip's window to the black shape; `below` is counted from the notch down, and 0 and 0 mean at rest. Returns the shape's size and the notch's height (built in step 3.2) |
-| `pet` | How the pet looks now, for a window that has just loaded (built in step 3.2) |
+| `pet` | Has the `pet` event sent, for a window that has just loaded (built in step 3.2). It is sent from the main thread's queue, so it comes after Tauri's own registration of the page's listener |
 | `open_task(id)` | Opens a task's page, if it is `https` (built in step 3.1) |
-| `card_state`, `answer_card(id, answer)`, `shrink_card(id)`, `show_cards` | Cards |
-| `open_app` | A click on the notch (built in step 3.2) |
+| `answer_card(id, answer)` | A button on a card. Id 0 is the drift card (built in step 3.3) |
+| `cards` | Every card that waits, for the app window (built in step 3.3) |
+| `open_app` | A click on the notch: brings the most urgent card back, or opens the app if none waits (steps 3.2 and 3.3) |
 | `fix_page(span, mode)`, `fixes(delete)` | Learning (L-1, L-2) |
 | `stay_on(set)` | The off switch (A-5) |
 
 | Event | Carries | Status |
 | --- | --- | --- |
-| `pet` | Pose, headphones, light, words, and notch or middle | Built in step 3.2; replaces `drift`, `reminder`, `break`, `away` and `keeper` |
+| `pet` | Pose, headphones, light, words, notch or middle, the open card or none, and how many more wait | Built in steps 3.2 and 3.3; replaces `drift`, `reminder`, `break`, `away` and `keeper` |
 | `screens` | Nothing: the screens changed, and the strip asks for its place again | Built in step 3.2 |
 | `streak`, `tasks` | As in Study Pet | Study Pet |
-| `card` | The open card or none, and how many wait | New, step 3.3 |
+| `task` | A task's id: the app window shows it in its list. For "Start" and "Back to ..." without a page | Built in step 3.3 |
 
 An event always carries the whole current state, and a window asks for it once when it loads. A missed event can then never leave a window wrong for long.
 
@@ -208,7 +210,7 @@ The gate comes before storage, so a Private name is never written and then remov
 stateDiagram-v2
     [*] --> Waiting: a reason appears
     Waiting --> Open: the rules pick it
-    Open --> Waiting: 15 s without an answer
+    Open --> Waiting: 15 s without an answer, or "Remind me later"
     Waiting --> Open: the user clicks the notch
     Open --> Answered: a button
     Waiting --> Gone: the reason is gone
@@ -218,9 +220,20 @@ stateDiagram-v2
 ```
 
 - **Making one:** the minute loop, a sync or the classifier adds a row. Each row has a unique key such as `due:42:2026-12-31`, so "once a day per task" holds even after a crash.
-- **Picking one:** `rules/cards.rs` takes the waiting cards, the keeper, full screen and today's count, and returns one card or none (N-4). It runs after anything that could change the answer.
+- **Picking one:** `rules/cards.rs` takes the waiting cards, the keeper and full screen, and returns one card or none (N-4). `check` in `cards.rs` runs every minute, and right after a sync or a change to a task, a course or a learned answer.
+- **Each card opens by itself once** (`opened_at`, also after a restart); then it sits in the notch. A question ("Did you submit it?", a page label) does not open while another card sits there, and "Did you submit it?" opens at most once an hour, so a pile never opens one after the other. Nothing opens with nobody at the Mac. On a break only "Due soon" opens, as while the keeper is on.
+- **At most 3 page labels a day** is kept when they are made: the ones that wait and the ones that opened today are never more than 3. One without an answer goes after the end of the next day, so old ones never block new ones; it is not made again, but the app window still asks on any day the app or site is used.
+- **Tasks left** is due today first, the most urgent on top, then overdue, the newest first. It shows three and then "+4 more", so old tasks can never hide today's.
+- **A deleted task** gives its number to the next one (SQLite). `delete_row` in `tasks.rs`, the only way a task is deleted, closes its cards and takes their keys away, so the new task starts without any.
+- **In the app window** page labels are under "What are these for?", with Private as a fifth answer: today's unknown apps and sites, and the cards of earlier days. All other cards are under "Waiting for you".
+- **Answering:** Rust builds the card again and takes only a button it has now. So a second click, or "Start" for a task that is no longer the most urgent, changes nothing. The answer, and the task or rule it changes, are one transaction; then the card goes.
+- **15 seconds** are looked at with the 5-second samples, so a card is open for 15 to 20. Under the pointer it stays. Rust asks macOS where the pointer is, because a page hears of it only in the window with the keyboard.
+- **Full screen** is `currentSystemPresentationOptions`: macOS tells every app whether the one in front is in full screen or hides the menu bar. It needs no permission.
 - **The text is built when shown,** from the task itself, so a renamed or finished task is never shown wrong.
-- **Drift and "welcome back" are not stored.** They are about this moment, and after a restart the keeper starts from off.
+- **Drift and "welcome back" are not stored.** They are about this moment, and after a restart the keeper starts from off. They are in `rules/pet.rs`.
+- **"Back to ..."** keeps the pet quiet until the drift is 2 minutes longer. Then it speaks again: from the notch before 5 minutes of drift, in the middle for a minute from then on. The site block at 10 minutes does not wait for it.
+- **"I'm on a break"** turns the keeper off. It comes back on by its own rule, after 5 minutes of Study or Work, and that ends the break; so does midnight. The end of the day is kept in `setting` (`break_until`), so the break holds over a restart. The menu bar icon's menu says "On a break: no nudges until you study or work again".
+- **Step 3b** adds the card about one page, with the guess, at `page_card` in `rules/cards.rs`. Until then a page label is about a whole app or site.
 - **Start** opens the task's address only if it is `https`, because the address comes from a feed. With no address, it opens the task in the app.
 
 ### 4. A feed sync
@@ -242,11 +255,11 @@ What step 0 showed on the real Mac, and what `notch.rs` keeps:
 | Ask macOS for the notch's size and place | They differ between Macs. The screen with a notch is used, also when another one is the main screen. With no notch anywhere, it is the main screen, with 185 × 32 at the top center |
 | Joins all Spaces and full screen | P-1 |
 
-The drift pet is a second panel with the same rules. It is made at step 3 of the ladder and closed when the user is back, or after a minute. The minute is counted by the clock, so it also ends when no samples come. It sits in the middle of the screen with the keyboard, which may be another one than the notch's. Until step 3.3 it is 264 × 294: a black box with the line, as wide as the pet, so that no clicks are lost beside it.
+In the middle there are two more panels with the same rules: the card, 420 × 156 and black all over, and the pet below it, which lets every click through (`setIgnoresMouseEvents`). So nothing see-through is in the way of the app below. They are made at step 3 of the ladder and closed when the user is back or answers, or after a minute. The minute is counted by the clock, so it also ends when no samples come. They sit in the middle of the screen with the keyboard, which may be another one than the notch's.
 
 **`rules/pet.rs` decides, the page draws.** Every sample, note and reminder goes to one place (`tell` in `notch.rs`), which works out the whole look and sends it only if it changed. It is sent from the main thread, as it is at that moment, so an older look never arrives last. Something new to say brings a hidden pet back, as in Study Pet.
 
-**Screens change** when a display is plugged in or the lid closes. `notch.rs` listens for macOS's notification, moves the drift pet, and has the strip's page ask for its place again.
+**Screens change** when a display is plugged in or the lid closes. `notch.rs` listens for macOS's notification, moves the card and the pet in the middle, and has the strip's page ask for its place again.
 
 ## Data
 
@@ -271,7 +284,7 @@ Solid lines are real foreign keys. Dotted ones are matched by value.
 | `mode_declaration`, `app_rule` | Accept `life`. SQLite cannot edit a `CHECK`, so each table is rebuilt and its rows copied |
 | `task` | Add `url` |
 | `activity_span` | Add `guess` and `sure`, from the classifier |
-| `card` | New |
+| `card` | New; `opened_at` is added in step 6 |
 | `mode_fix` | New |
 | `preset` | Dropped |
 
@@ -280,10 +293,11 @@ CREATE TABLE card (
     id INTEGER PRIMARY KEY,
     key TEXT NOT NULL UNIQUE,   -- 'due:42:2026-12-31': one card per reason
     kind TEXT NOT NULL CHECK (kind IN ('tasks', 'due', 'submitted', 'page')),
-    about TEXT,                 -- a task's id, or the page's activity_span id
+    about TEXT,                 -- a task's id, or the key of an app or site; from 3b on also a page
     show_at TEXT NOT NULL,      -- moved by "Remind me later"
     answer TEXT,                -- NULL while it waits
-    closed_at TEXT              -- answered, or its reason is gone
+    closed_at TEXT,             -- answered, or its reason is gone
+    opened_at TEXT              -- when it first opened
 );
 CREATE TABLE mode_fix (
     id INTEGER PRIMARY KEY,
@@ -365,7 +379,7 @@ These need a change in the spec or the code, or a check before building on them.
 | --- | --- |
 | Does the Accessibility permission hold when launchd starts the app? | 2 |
 | ~~Does a double-click start a second copy, or does macOS only wake the running one?~~ It only wakes the running one (Tauri's `Reopen`). Both show the window | 2, done |
-| How can the app tell that another app is in full screen? Cards need it | 3 |
+| ~~How can the app tell that another app is in full screen?~~ `currentSystemPresentationOptions`; see "A card". To be seen with a real full-screen app | 3, built |
 | Where does a Canvas feed's address lead? In Study Pet's sample feed it is a calendar page, not the assignment itself, so the fetcher builds the assignment's address from the course and assignment numbers. Check one against the real feed | 3 |
 
 ## Decided on Dec 31, 2026

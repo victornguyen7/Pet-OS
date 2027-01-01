@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { answerCard, type Card } from "../card";
 import { onStreak, type StreakState } from "../streak";
 
 // Mirrors streak_input() in src-tauri/src/db.rs
@@ -22,6 +23,7 @@ type Task = {
   removed: boolean; // imported, and no longer in its source's feed
   page: boolean; // it has a page to open at its source
   same_as: { id: number; title: string; source: Source } | null; // a typed task's likely imported copy
+  left_min: number | null; // minutes until it is due; 0 or less: overdue
   soon: boolean; // the time left until it is due is under twice the work left
   ask_submitted: boolean; // imported and past due: the feed can't say whether it was handed in
 };
@@ -103,6 +105,7 @@ async function loadTasks() {
   $("tasks").replaceChildren(
     ...tasks.map((t) => {
       const li = el("li", "", t.done ? "done" : "");
+      li.id = `task-${t.id}`;
       const label = el("label");
       const box = el("input") as HTMLInputElement;
       box.type = "checkbox";
@@ -114,7 +117,7 @@ async function loadTasks() {
         });
       label.append(box, el("span", t.title));
 
-      const late = !t.done && t.due !== null && t.due < today;
+      const late = !t.done && t.left_min !== null && t.left_min <= 0;
       const due =
         t.due &&
         (t.due === today
@@ -123,7 +126,7 @@ async function loadTasks() {
             new Date(`${t.due}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }));
       const details = [
         t.course,
-        due && `${late ? "was due" : "due"} ${due}`,
+        due && `${late ? "Overdue: was due" : "due"} ${due}`,
         t.estimate_min && duration(t.estimate_min),
         t.removed && t.source && `removed from ${sourceNames[t.source]}`,
       ];
@@ -180,6 +183,55 @@ $<HTMLFormElement>("add-task").onsubmit = (e) => {
     await loadTasks();
   });
 };
+
+/** Fills a list, unless it already shows just this: a button in it then keeps the keyboard focus. */
+const shown: Record<string, string> = {};
+function fill(list: string, data: unknown, rows: () => HTMLElement[]) {
+  const now = JSON.stringify(data);
+  if (shown[list] === now) return;
+  shown[list] = now;
+  $(list).replaceChildren(...rows());
+}
+
+// N-6: every button of the cards in the notch is here too. Page labels are in the list of loadAsks
+let pages: Card[] = [];
+async function loadCards() {
+  const all = await invoke<Card[]>("cards");
+  const cards = all.filter((c) => c.kind !== "page");
+  const before = JSON.stringify(pages);
+  pages = all.filter((c) => c.kind === "page");
+  $("waiting").hidden = !cards.length;
+  // without the time left: it is not shown here, and changes every minute
+  fill("waiting-list", cards.map((c) => ({ ...c, left: "" })), () =>
+    cards.map((c) => {
+      const li = el("li");
+      const buttons = el("span", "", "row");
+      for (const { answer, text } of c.buttons) {
+        const b = el("button", text);
+        b.setAttribute("aria-label", `${text}: ${c.title}`);
+        b.onclick = () => run(() => answerCard(c, answer).finally(loadCards));
+        buttons.append(b);
+      }
+      const text = el("span", [c.title, c.sub].join(" · "));
+      if (c.kind === "tasks") {
+        const line = (name: string, due: string, late: boolean) => el("div", [name, due].filter(Boolean).join(" · "), late ? "late" : "");
+        text.replaceChildren(el("div", c.top), line(c.title, c.sub, c.late), ...c.rows.map((row) => line(...row)));
+      }
+      li.append(text, buttons);
+      return li;
+    }),
+  );
+  if (JSON.stringify(pages) !== before) await loadAsks();
+}
+
+// "Start" on a card, for a task without a page: shows it in the list
+async function showTask(id: number) {
+  views[0].click();
+  filters[1].click(); // All: it may be due on another day
+  await loadTasks();
+  $(`task-${id}`)?.scrollIntoView({ block: "center" });
+  $(`task-${id}`)?.querySelector("input")?.focus();
+}
 
 // ---- imports: today's calendar events, and the feed addresses in Settings ----
 
@@ -411,10 +463,16 @@ function showLearned(rules: Rule[]) {
   $("learned-count").textContent = plural(rules.length, "answer");
 }
 async function loadAsks() {
+  showLearned(await invoke<Rule[]>("learned")); // a card may have been answered
   const { unknown } = await invoke<{ unknown: { key: string; name: string; seconds: number }[] }>("modes_day");
-  $("ask").hidden = !unknown.length;
-  $("ask-list").replaceChildren(
-    ...unknown.map((u) => {
+  // and the questions of an earlier day that still wait in the notch, each app or site once
+  const asks: { key: string; name: string; seconds?: number }[] = [
+    ...unknown,
+    ...pages.filter((c) => !unknown.some((u) => u.key === c.key)).map((c) => ({ key: c.key, name: c.title })),
+  ];
+  $("ask").hidden = !asks.length;
+  fill("ask-list", asks, () =>
+    asks.map((u) => {
       const li = el("li");
       const buttons = el("span", "", "row");
       for (const mode of MODES) {
@@ -422,16 +480,16 @@ async function loadAsks() {
         b.onclick = () =>
           run(async () => {
             showLearned(await invoke<Rule[]>("learned", { key: u.key, name: u.name, mode }));
+            pages = pages.filter((c) => c.key !== u.key); // its card goes too, a moment later
             await loadAsks();
           });
         buttons.append(b);
       }
-      li.append(el("span", `${u.name} · ${duration(u.seconds / 60)} today`), buttons);
+      li.append(el("span", u.seconds === undefined ? u.name : `${u.name} · ${duration(u.seconds / 60)} today`), buttons);
       return li;
     }),
   );
 }
-run(async () => showLearned(await invoke<Rule[]>("learned")));
 
 // the focus keeper's settings (keeper in src-tauri/src/modes.rs)
 type Keeper = { personality: string; block: boolean; break_after: number };
@@ -581,6 +639,7 @@ async function loadDay(streak: StreakState) {
     `${goal} Your streak is ${streakText}, with ${plural(streak.freezes_left, "freeze")} left this month.`;
 
   await loadRecap();
+  await loadCards();
   await loadAsks();
 
   showHeatmap(day);
@@ -596,6 +655,10 @@ run(() =>
     run(refreshSyncResult);
   }),
 );
+run(() => listen<number>("task", (e) => run(() => showTask(e.payload))));
+// Rust sends "pet" whenever a card opens, shrinks, is answered or goes
+run(() => listen("pet", () => loadCards().catch(console.error)));
+run(loadCards);
 run(() =>
   onStreak((s) => {
     if (document.activeElement !== threshold) threshold.value = String(s.threshold);

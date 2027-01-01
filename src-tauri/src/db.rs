@@ -116,7 +116,7 @@ fn init_to(conn: &Connection, steps: &[&str]) -> rusqlite::Result<()> {
 }
 
 /// What turns each version of the database into the next. Add to the end; never change one that has shipped.
-const STEPS: [&str; 5] = [
+const STEPS: [&str; 6] = [
     "ALTER TABLE session ADD COLUMN label TEXT",
     "ALTER TABLE session ADD COLUMN task_id INTEGER REFERENCES task(id) ON DELETE SET NULL",
     // set when the user deletes an imported task: the row stays, so the next sync cannot bring it back
@@ -160,6 +160,8 @@ const STEPS: [&str; 5] = [
         ('neetcode.io'), ('devpost.com'), ('ratemyprofessors.com'), ('ebay.com'), ('etsy.com'))
     DELETE FROM day_total WHERE day IN (
         SELECT date(started_at, 'localtime') FROM activity_span JOIN changed ON '.' || domain LIKE '%.' || site)",
+    // when the card first opened by itself: it does so once, and sits in the notch from then on, also after a restart
+    "ALTER TABLE card ADD COLUMN opened_at TEXT",
 ];
 
 fn version(conn: &Connection) -> rusqlite::Result<i64> {
@@ -347,7 +349,7 @@ mod tests {
         drop(old);
 
         let conn = open(&file).unwrap();
-        assert!(version(&conn).unwrap() == 5 && dir.join("pet.db.v4").exists());
+        assert!(version(&conn).unwrap() == 6 && dir.join("pet.db.v4").exists());
         assert_eq!(keep(rows(&conn)), before);
         let fresh = Connection::open_in_memory().unwrap();
         init_db(&fresh).unwrap();
@@ -383,7 +385,7 @@ mod tests {
         let conn = open(&file).unwrap();
         // every row as it was; a task has one more column
         let after: Vec<String> = before.iter().map(|r| if r.starts_with("task [") { r.replace(']', ", Null]") } else { r.clone() }).collect();
-        assert_eq!((rows(&conn), has_preset(&conn), version(&conn).unwrap()), (after.clone(), false, 5));
+        assert_eq!((rows(&conn), has_preset(&conn), version(&conn).unwrap()), (after.clone(), false, 6));
         let fresh = Connection::open_in_memory().unwrap();
         init_db(&fresh).unwrap();
         assert_eq!(schema(&conn), schema(&fresh));
@@ -394,7 +396,7 @@ mod tests {
         // up to date: opened again with no new copy, and the same for a new file
         std::fs::remove_file(&copy).unwrap();
         assert_eq!(rows(&open(&file).unwrap()), after);
-        assert_eq!(version(&open(&dir.join("new.db")).unwrap()).unwrap(), 5);
+        assert_eq!(version(&open(&dir.join("new.db")).unwrap()).unwrap(), 6);
         let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name()).collect();
         names.sort();
         assert_eq!(names, ["new.db", "pet.db"]);

@@ -28,6 +28,7 @@ A pet that lives in your notch, keeps you focused, and makes sure nothing due sl
 | Text, second rows | `#D9DFEA` | Less urgent tasks |
 | Text, quiet | `#9AA6BA` | Dates, notes, section titles |
 | Text, due | `#F2BE78` | Anything due today |
+| Text, overdue | `#FFA08C` | Anything overdue, always with the word "Overdue" |
 | Main button | `#F3F6FC` with `#0A0E17` text | One per card |
 
 ### Light
@@ -75,13 +76,15 @@ Sizes are in points, measured on the author's 14-inch MacBook Pro (screen 1512 w
 | --- | --- | --- | --- |
 | Resting, waiting | 281: the notch and 48 on each side | 34 | 15 |
 | Page label | 560 | 186 | 32 |
-| Tasks left | 560 | 252, for three tasks | 32 |
+| Tasks left | 560 | 280, for three tasks and "+4 more"; 252 for three; 176 for one | 32 |
+| Due soon, "Did you submit it?" | 560 | 176 | 32 |
+| Small drift card, from the notch | 420 | 176 | 32 |
 | Welcome back | 300 | 82 | 24 |
 | Drift card, in the middle of the screen | 420 | 156 | 30 on all four |
 
 - **Shoulders:** where the shape meets the top of the screen it curves outward, 10 on each side, in addition to the widths above.
 - **Edge:** a 1 px line inside the shape, from nothing at the top to white at 24% at the bottom.
-- **Shadow:** open cards only: 18 down, 44 blur, black at 34%.
+- **Shadow:** none in the app. The drawings have one under open cards (18 down, 44 blur, black at 34%), but the window is exactly as big as the black shape, so that clicks beside it reach the app below.
 - **Behind the camera:** nothing is drawn in the middle of the top 32 points.
 
 ## Pet
@@ -102,14 +105,23 @@ Content is 24 from the sides. The first row is beside the camera: the pet on the
 | --- | --- | --- | --- |
 | Tasks left | "3 tasks left" | The most urgent task large, when it is due, and the time left on the right; the others below a line | **Start Homework 5**, Remind me at 8 PM |
 | Page label | "What is this page for?" | The page's name, the site, and the guess in words: "Looks like work to me." | Work, Study, Relax, Life, all the same width |
-| Drift | No strip; the card floats above the pet | "5 minutes on YouTube", then what is due | **Back to Homework 5**, I'm on a break |
+| Drift | No strip; the card floats above the pet | "5 minutes on YouTube", then "Due tonight at 11:59 PM: Homework 5" | **Back to Homework 5**, I'm on a break |
+| Drift, after 2 minutes | Nothing | The same card, from the notch | The same |
+| Due soon | "Due soon" | The task, when it is due and what it needs, and the time left on the right | **Start Homework 5**, Remind me later |
+| Did you submit it? | "Did you submit it?" | The task, and when it was due | **Yes**, Not yet |
 | Welcome back | The pet and "Nice, you're back." below the camera | | None |
 | Waiting | The pet, then an amber dot and the number waiting | | The whole strip brings the card back |
 | Resting | The pet, then a ring that fills toward the daily goal | | The whole strip opens the app |
 
-Buttons are 36 high, mode labels 40, with 8 between them.
+Buttons are 36 high, mode labels 40, with 8 between them, and their ends are round.
 
-**Not drawn yet:** due soon, "Did you submit it?", the small card after 2 minutes of drift, the glance, headphones, looking away, and what a trouble state looks like. They follow the rules above.
+- **Long names** stay on one line and end in "…", also in the main button. The time left, the due time and the second button are never cut.
+- **Light:** warm for tasks left, due soon and a drift; calm for a question. With a card waiting the strip is warm.
+- **Tasks left** shows three tasks at most, then "+4 more" with how many of those are overdue; the words beside the camera count them all. What is due today comes first, then what is overdue, the newest first: "Overdue: yesterday at 5:00 PM", and "Overdue: was due yesterday at 5:00 PM" under a large title, without a time left. At 8 PM its second button is "Remind me later".
+- **A drift without a task to go back to** has only "I'm on a break", as a second button.
+- **Until step 3b** the page label asks about a whole app or site: "What is this site for?", then "I'll remember your answer for the whole site.", and no guess.
+
+**Not drawn yet:** the glance, headphones, looking away, and what a trouble state looks like. They follow the rules above.
 
 ## App window
 
@@ -139,7 +151,7 @@ Buttons are 36 high, mode labels 40, with 8 between them.
 
 No movement goes on without an end: one that does keeps macOS drawing, which cost up to half a processor core.
 
-A new event can interrupt any movement, and buttons work before it ends. With Reduce Motion on, everything fades for 150 ms and the pet does not hop. These times are a starting point, to be tuned in the real app.
+A new event can interrupt any movement, and buttons work before it ends. With Reduce Motion on, everything fades for 150 ms and the pet does not hop; the black goes once the words on it have faded. These times are a starting point, to be tuned in the real app.
 
 ## Words
 

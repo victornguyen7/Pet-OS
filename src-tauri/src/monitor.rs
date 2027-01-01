@@ -238,13 +238,14 @@ pub(crate) fn start(app: AppHandle) {
             let checked = stored.map_err(|e| e.to_string()).and_then(|(block, front, url, rules, declared, after)| {
                 let rules = serde_json::from_value(rules).map_err(|e| e.to_string())?;
                 let declared = serde_json::from_value(json!(declared)).map_err(|e| e.to_string())?;
-                let mut state = keeper.watch(now, &front, url.as_deref(), declared, &rules, after);
+                let on_break = crate::notch::on_break(&app, now);
+                let mut state = keeper.watch(now, &front, url.as_deref(), declared, &rules, after, on_break);
                 if let Some(site) = &front.domain {
                     // R-5: the pet's line names the site, never its address
                     state.rename(crate::modes::site_name(site));
                     // step 4, once as the ladder reaches it, and only if the user opted in: a site can be
                     // blocked, an app cannot
-                    if block && state.step() == 4 && last_step != 4 {
+                    if block && state.step() == 4 && last_step != 4 && !crate::notch::on_break(&app, now) {
                         crate::browser::block(site, BLOCK_MIN);
                     }
                 }
@@ -261,6 +262,9 @@ pub(crate) fn start(app: AppHandle) {
                     }
                     pet.sampled(now, state, audio);
                 });
+                if on_break && !crate::notch::on_break(&app, now) {
+                    crate::browser::save_until(&lock(&app.state::<Db>().0), crate::cards::BREAK_UNTIL, 0).map_err(|e| e.to_string())?;
+                }
                 Ok::<_, String>(())
             });
             crate::tray::sampled(checked.is_ok(), now);

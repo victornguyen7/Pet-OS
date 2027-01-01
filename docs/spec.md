@@ -107,7 +107,7 @@ The pet sits in the notch, beside the camera. Its states are Idle, Watching, Rel
 | P-4 | The user can type quick commands, such as "I'm relaxing". No chat in the first version; buttons cover it. | Proposed |
 | N-1 | **In the notch.** At rest it adds a small strip on each side of the camera: the pet on the left, a ring on the right that fills toward the daily goal. On a screen without a notch, the same black shape sits at the top center. | New |
 | N-2 | **Never takes the keyboard.** Clicking a card does not make Pet Agent the app in front. Only the black shape catches clicks; everything around it works as if the pet were not there. | New |
-| N-3 | **Stays until answered.** An open card shrinks into the notch after 15 s, with a count of what is waiting. It is still there after a restart. A card whose reason has gone, such as a finished task, removes itself. | New |
+| N-3 | **Stays until answered.** An open card shrinks into the notch after 15 s, with a count of what is waiting. It is still there after a restart. A card whose reason has gone, such as a finished task, removes itself; an unanswered page label goes after the end of the next day. | New |
 | N-4 | **One card at a time, a few a day.** Order: drift, due soon, tasks left, page label. While the keeper is on, only drift and due-soon cards open; the rest wait. At most 3 page-label cards a day. | New |
 | N-5 | **It prepares, the user confirms.** A button may open a page or set a reminder. Nothing happens without a click. | New |
 | N-6 | **Usable by everyone.** Every button works with VoiceOver and is also in the app. With Reduce Motion on, cards fade instead of moving. | New |
@@ -116,12 +116,17 @@ The pet sits in the notch, beside the camera. Its states are Idle, Watching, Rel
 
 | Card | When | Buttons |
 | --- | --- | --- |
-| Tasks left | Once when the day's first activity is noted, and once at 8 PM if something is still due that day | Start (opens the task's page, or the task in the app if it has none), Remind me at 8 PM |
+| Tasks left | Once when the day's first activity is noted, and once at 8 PM, if something is due that day or overdue and not done. Overdue tasks are marked | Start (opens the task's page, or the task in the app if it has none), Remind me at 8 PM |
 | Due soon | When the time left is close to the estimate, once a day per task (as in Study Pet) | Start, Remind me later |
 | "Did you submit it?" | Once after a Canvas task's due time | Yes, Not yet |
 | Page label | The classifier is unsure about a page that has been in front for 3 minutes | Work, Study, Relax, Life, with the best guess outlined |
 | Drift | See "Focus keeper" | Back to the task, I'm on a break |
 | Welcome back | The user returns from a drift; goes by itself | None |
+
+**Answers to a drift card** (decided on Jan 1, 2027):
+
+- **Back to the task:** if the user is still drifting 2 minutes later, the pet speaks again, however often the button was used. Before 5 minutes of drift it speaks from the notch, from then on in the middle.
+- **I'm on a break:** no nudge and no site block until the user is back in Study or Work by themselves. There is no time limit.
 
 ### Activity modes
 
@@ -171,7 +176,7 @@ The classifier is a finished file and does not change while the app runs. The ap
 | 4 | 10 min, opt-in | Blocks the site in Chrome for 5 minutes |
 
 - **Voices:** Gentle, Sassy or Roast. Lines never comment on the user's worth, intelligence or appearance.
-- **"I'm on a break"** holds nudges back for 15 minutes. It does not change the mode, so the time is still noted as what it was.
+- **"I'm on a break"** holds nudges back until the user is back in Study or Work (see "Answers to a drift card"). It does not change the mode, so the time is still noted as what it was.
 - **Coming back** is always celebrated.
 - **S-9:** suggests a break once per run, after 50 minutes by default (0 for never), with a sound that can be turned off.
 
@@ -192,7 +197,7 @@ After a crash the keeper starts from off and needs 5 minutes of Study or Work ag
 - **Merging:** the pet suggests merging a typed task with its imported copy; the user confirms.
 - **A task's page:** a Canvas feed gives a calendar address, not the assignment. When the course and assignment numbers are both in the feed, the app builds the assignment's own address from them; otherwise it keeps the feed's address. Only `https` addresses are kept and opened, without a user name or password in them and up to 2,000 characters long.
 - **Courses** can be hidden.
-- **Reminders** compare the time left with the estimate, once a day per task, and wait while the keeper is on.
+- **Reminders** compare the time left with the estimate, once a day per task. They also open while the keeper is on (N-4).
 - **"Did you submit it?"** is asked once after a Canvas task's due time.
 
 ### The app

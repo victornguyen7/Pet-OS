@@ -12,12 +12,17 @@ pub(crate) fn move_to_active_space(window: &tauri::WebviewWindow) {
     }
 }
 
-/// P-3: a click on the notch. It is also the answer to what the pet was waiting to say.
-#[tauri::command]
+/// P-3: a click on the notch brings a waiting card back first; with none, it opens the app.
+#[tauri::command(async)]
 pub(crate) fn open_app(app: AppHandle) -> tauri::Result<()> {
-    #[cfg(target_os = "macos")]
-    crate::notch::tell(&app, |pet, _| pet.waiting.clear());
-    open_panel(&app)
+    if crate::cards::bring_back(&app).unwrap_or_else(|e| {
+        eprintln!("no card brought back: {e}");
+        false
+    }) {
+        return Ok(());
+    }
+    let handle = app.clone();
+    app.run_on_main_thread(move || drop(open_panel(&handle)))
 }
 
 /// A-6: hides the app window and gives the keyboard back to the app used before.

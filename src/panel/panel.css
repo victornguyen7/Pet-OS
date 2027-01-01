@@ -8,6 +8,7 @@
   --line: #d3e0e2;
   --pond: #3993af;
   --star: #b07c00;
+  --late: #c2452d;
   /* the recap's modes; checked against --surface with the dataviz palette validator */
   --study: #2a78d6;
   --work: #eb6834;
@@ -34,6 +35,7 @@
     --muted: #9db6bb;
     --line: #2b4852;
     --star: #ffd166;
+    --late: #ffa08c;
     --study: #3987e5;
     --work: #d95926;
     --relax: #199e70;
@@ -306,12 +308,13 @@ summary h2 {
   text-align: right;
 }
 
-#tasks .late {
-  color: #c2452d;
+#tasks .late,
+#waiting .late {
+  color: var(--late);
 }
 
 #stale {
-  color: #c2452d;
+  color: var(--late);
   font-size: 13px;
   margin-top: 6px;
 }
@@ -330,7 +333,7 @@ summary h2 {
 }
 
 #tasks li > button:hover {
-  color: #c2452d;
+  color: var(--late);
 }
 
 #tasks li > .open {
@@ -379,7 +382,7 @@ summary h2 {
 
 .feed .late,
 #sync-result.late {
-  color: #c2452d;
+  color: var(--late);
 }
 
 #sync-result {

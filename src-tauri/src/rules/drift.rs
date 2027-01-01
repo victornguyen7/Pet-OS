@@ -151,7 +151,13 @@ impl Keeper {
     }
 
     /// Called with every sample: what is in front at `now` (epoch seconds), and its address if it is a page.
-    pub(crate) fn watch(&mut self, now: i64, front: &Thing, url: Option<&str>, declared: Option<Mode>, rules: &Rules, break_after_min: i64) -> Watch {
+    /// `on_break`: the user said so on a drift card. The keeper turns off, and comes back on as it always does;
+    /// that is what ends the break (rules/pet.rs).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn watch(&mut self, now: i64, front: &Thing, url: Option<&str>, declared: Option<Mode>, rules: &Rules, break_after_min: i64, on_break: bool) -> Watch {
+        if on_break && self.on_since.is_some() {
+            self.off();
+        }
         // the user says it is an errand: nothing is drift, and a ladder that had begun ends without a "welcome back"
         let errand = declared == Some(Mode::Life);
         if errand {
@@ -356,13 +362,28 @@ mod tests {
     fn life_declared_stops_the_nudges_only() {
         let (reddit, spotify, none) = (page("www.reddit.com"), app("Spotify", Some("com.spotify.client")), Rules::new());
         let mut keeper = on_keeper();
-        let drifting = (305..=605).step_by(5).map(|t| keeper.watch(t, &reddit, None, None, &none, 50)).last().unwrap();
+        let drifting = (305..=605).step_by(5).map(|t| keeper.watch(t, &reddit, None, None, &none, 50, false)).last().unwrap();
         assert_eq!(drifting.step(), 3);
         for t in (610..2000).step_by(5) {
             let front = if t < 1000 { &reddit } else { &spotify };
-            let state = keeper.watch(t, front, None, Some(Mode::Life), &none, 50);
+            let state = keeper.watch(t, front, None, Some(Mode::Life), &none, 50, false);
             assert_eq!((state.on, state.drift, state.mode), (true, DriftState::default(), Some(Mode::Life)), "{t}");
         }
+    }
+
+    #[test]
+    fn a_break_turns_it_off_until_five_minutes_of_study() {
+        let (reddit, leetcode, none) = (page("www.reddit.com"), page("leetcode.com"), Rules::new());
+        let mut keeper = on_keeper();
+        let mut run = |front: &Thing, from: i64, to: i64| -> Vec<Watch> {
+            (from..=to).step_by(5).map(|t| keeper.watch(t, front, None, None, &none, 50, true)).collect()
+        };
+        // hours of it: no ladder, and nobody is welcomed back
+        let quiet = |states: Vec<Watch>| states.iter().all(|s| !s.on && s.drift == DriftState::default() && !s.take_break);
+        assert!(quiet(run(&reddit, 305, 9000)));
+        assert!(quiet(run(&leetcode, 9005, 9295)));
+        let back = run(&leetcode, 9300, 9300).remove(0);
+        assert!(back.on && !back.drift.returned);
     }
 
     #[test]

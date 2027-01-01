@@ -126,6 +126,7 @@ pub(crate) fn set_rule(conn: &Connection, key: &str, name: &str, mode: &str) -> 
 pub(crate) fn forget_rule(conn: &Connection, key: &str) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM day_total", [])?;
     conn.execute("DELETE FROM app_rule WHERE key = ?1", [key])?;
+    conn.execute("DELETE FROM card WHERE key = 'page:' || ?1", [key])?;
     Ok(())
 }
 
@@ -245,28 +246,6 @@ pub(crate) fn name_sites(day: &mut Value) {
     day["usage"] = totals.into_iter().map(|(name, seconds)| json!({ "name": name, "seconds": seconds })).collect();
 }
 
-/// The first of `unknown` (from label_day) the pet has not brought up before, as a line for its
-/// bubble. It is marked as asked, so the pet says it once; the panel keeps listing it until answered.
-pub(crate) fn take_question(conn: &Connection, unknown: &Value) -> rusqlite::Result<Option<String>> {
-    for ask in unknown.as_array().into_iter().flatten() {
-        let (Some(key), Some(name)) = (ask["key"].as_str(), ask["name"].as_str()) else { continue };
-        let new = conn.execute(
-            "INSERT OR IGNORE INTO app_rule (key, name, asked_at) VALUES (lower(?1), ?2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
-            (key, name),
-        )?;
-        if new == 1 {
-            return Ok(Some(format!("What is {name} for? Open the panel and tell me.")));
-        }
-    }
-    Ok(None)
-}
-
-/// The question to put in the pet's bubble now, if there is a new one.
-pub(crate) fn question(app: &AppHandle) -> Result<Option<String>, String> {
-    let day = modes_day(app.clone(), None)?;
-    take_question(&lock(&app.state::<Db>().0), &day["unknown"]).map_err(|e| e.to_string())
-}
-
 /// Every answer the pet remembers. Pass `key`, `name` and `mode` to save one; an empty `mode` forgets it,
 /// and the pet may then ask again.
 #[tauri::command]
@@ -279,6 +258,7 @@ pub(crate) fn learned(db: State<Db>, key: Option<String>, name: Option<String>, 
             set_rule(&conn, &key, name.as_deref().unwrap_or(&key), &mode)
         }
         .map_err(|e| e.to_string())?;
+        crate::cards::changed();
     }
     rules(&conn).map_err(|e| e.to_string())
 }

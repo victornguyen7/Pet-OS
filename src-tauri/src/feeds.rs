@@ -342,6 +342,7 @@ pub(crate) fn sync(app: &AppHandle, waking: bool) -> Result<bool, String> {
         save_feed_status(&conn, source, status).map_err(|e| e.to_string())?;
     }
     app.emit("tasks", ()).map_err(|e| e.to_string())?;
+    crate::cards::changed();
     Ok(again)
 }
 

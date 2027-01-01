@@ -11,7 +11,7 @@ mod ics;
 mod fetcher;
 
 mod db;
-use db::{lock, DataDir, Db, Syncing};
+use db::{DataDir, Db, Syncing};
 
 mod keychain;
 
@@ -26,6 +26,8 @@ mod browser;
 #[cfg(target_os = "macos")]
 mod monitor;
 
+mod cards;
+
 #[cfg(target_os = "macos")]
 mod notch;
 
@@ -38,7 +40,6 @@ mod session;
 use session::streak_state;
 
 mod tasks;
-use tasks::take_reminder;
 
 mod feeds;
 use feeds::move_feed_urls_to_keychain;
@@ -146,33 +147,23 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             monitor::start(app.handle().clone());
 
-            // once a minute, and as the Mac wakes: reminders, questions, and the streak, so "today" rolls over at midnight
+            // once a minute, and as the Mac wakes: the cards, and the streak, so "today" rolls over at midnight
             // while the pet stays open
             let handle = app.handle().clone();
             let woken = wake::on_wake();
-            std::thread::spawn(move || loop {
-                wake::wait(&woken, Duration::from_secs(60));
-                #[cfg(target_os = "macos")]
-                let say = |text: String| notch::tell(&handle, |pet, _| pet.waiting = text);
-                #[cfg(not(target_os = "macos"))]
-                let say = |text: String| eprintln!("{text}");
-                // a task that has become due soon is mentioned by the pet, but never while the keeper
-                // is on: it waits, unmarked, and the first check after the user stops picks it up
-                if !modes::KEEPER_ON.load(std::sync::atomic::Ordering::Relaxed) {
-                    let text = take_reminder(&lock(&handle.state::<Db>().0));
-                    match text {
-                        Ok(Some(text)) => say(text),
-                        // nothing due: an app or site the pet cannot place is asked about, once each
-                        Ok(None) => match modes::question(&handle) {
-                            Ok(Some(text)) => say(text),
-                            Ok(None) => {}
-                            Err(e) => eprintln!("mode question failed: {e}"),
-                        },
-                        Err(e) => eprintln!("reminder check failed: {e}"),
-                    }
+            std::thread::spawn(move || {
+                // N-3: what waited before a restart or a crash waits in the notch again
+                if let Err(e) = cards::resume(&handle) {
+                    eprintln!("waiting cards not read: {e}");
                 }
-                if let Err(e) = streak_state(&handle) {
-                    eprintln!("streak refresh failed: {e}");
+                loop {
+                    wake::wait(&woken, Duration::from_secs(60));
+                    if let Err(e) = cards::check(&handle) {
+                        eprintln!("card check failed: {e}");
+                    }
+                    if let Err(e) = streak_state(&handle) {
+                        eprintln!("streak refresh failed: {e}");
+                    }
                 }
             });
 
@@ -267,6 +258,8 @@ pub fn run() {
             notch::pet,
             #[cfg(target_os = "macos")]
             notch::place_notch,
+            cards::cards,
+            cards::answer_card,
             modes::modes_day,
             modes::declared_mode,
             modes::learned,
@@ -325,7 +318,7 @@ mod tests {
     use rusqlite::Connection;
     use std::collections::BTreeMap;
     use serde_json::{json, Value};
-    use db::{init_db, setting, streak_input};
+    use db::{init_db, lock, setting, streak_input};
     use fetcher::{run, web, Request};
     use rules::quick_add::{parse_quick_add, NewTask};
     use feeds::*;
@@ -465,11 +458,11 @@ mod tests {
 
         // A-10: a crash in the middle: the next start looks away for what is left
         let stored = || setting(&conn, "away_until").unwrap();
-        browser::save_away(&conn, t + 900).unwrap();
+        browser::save_until(&conn, "away_until", t + 900).unwrap();
         browser::resume_away(&conn, t + 300).unwrap();
         assert!(browser::paused(t + 899) && !browser::paused(t + 900));
         // the clock was set back by days, before the start or while it runs: 15 minutes at most
-        browser::save_away(&conn, t + 500_000).unwrap();
+        browser::save_until(&conn, "away_until", t + 500_000).unwrap();
         browser::resume_away(&conn, t).unwrap();
         assert_eq!(stored(), Some((t + 900).to_string()));
         assert!(browser::paused(t - 500_000) && !browser::paused(t - 500_000 + 900));
@@ -548,7 +541,7 @@ mod tests {
 
     #[test]
     fn todays_spans_are_labeled_by_the_rules() {
-        use modes::{declare, declared, is_private, mode_input, rules, set_rule, take_question};
+        use modes::{declare, declared, is_private, mode_input, rules, set_rule};
         let conn = Connection::open_in_memory().unwrap();
         init_db(&conn).unwrap();
         assert_eq!(mode_input(&conn, None).unwrap(), json!({ "apps": [], "pages": [], "sessions": [], "declarations": [], "rules": {} }));
@@ -604,11 +597,8 @@ mod tests {
             .unwrap();
         assert!(ended_next_day);
 
-        // PR-2: each unknown is brought up once, and stays out of the rules until it is answered
-        let unknown = json!([{ "key": "preview", "name": "Preview", "seconds": 300 }, { "key": "canvas.school.edu", "name": "canvas.school.edu", "seconds": 200 }]);
-        assert_eq!(take_question(&conn, &unknown).unwrap().as_deref(), Some("What is Preview for? Open the panel and tell me."));
-        assert_eq!(take_question(&conn, &unknown).unwrap().as_deref(), Some("What is canvas.school.edu for? Open the panel and tell me."));
-        assert_eq!(take_question(&conn, &unknown).unwrap(), None);
+        // PR-2: one that was asked about stays out of the rules until it is answered
+        conn.execute("INSERT INTO app_rule (key, name, asked_at) VALUES ('preview', 'Preview', '2026-12-01T00:00:00Z')", []).unwrap();
         assert_eq!((rules(&conn).unwrap().len(), mode_input(&conn, None).unwrap()["rules"].clone()), (0, json!({})));
         set_rule(&conn, "Preview", "Preview", "study").unwrap();
         set_rule(&conn, "preview", "Preview", "work").unwrap(); // a second answer replaces the first
@@ -1091,11 +1081,10 @@ mod tests {
         sync_feed(&conn, "canvas", &feed, "2030-01-02T00:00:00Z").unwrap();
         assert_eq!((tasks(&conn).unwrap().len(), find(canvas_hw).unwrap().estimate_min), (before, Some(120)));
 
-        // reminders: due date against the work left, each task once a day
+        // due soon: the due date against the work left
         assert!(!due_soon(None, 60.0) && !due_soon(Some(-5.0), 60.0) && !due_soon(Some(120.0), 60.0) && due_soon(Some(119.0), 60.0));
         assert_eq!((work_left(None, 0.0), work_left(Some(120), 45.0), work_left(Some(30), 50.0)), (60.0, 75.0, 15.0));
         assert_eq!((minutes_text(150.0), minutes_text(45.4), minutes_text(120.0), minutes_text(0.2)), ("2 h 30 min".into(), "45 min".into(), "2 h".into(), "1 min".into()));
-        assert_eq!(take_reminder(&conn).unwrap(), None); // everything so far is due in 2030
         let due_in = |title: &str, minutes: i64, estimate: Option<i64>| {
             let id = typed(title, None, None, estimate);
             let at = (chrono::Utc::now() + chrono::Duration::minutes(minutes)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
@@ -1108,39 +1097,20 @@ mod tests {
         let done = due_in("Done already", 30, None);
         set_done(&conn, done, true).unwrap();
         assert_eq!([essay, later, passed, done].map(|id| find(id).unwrap().soon), [true, false, false, false]);
-        assert_eq!(take_reminder(&conn).unwrap().as_deref(), Some("“Essay” is due in 2 h 30 min and needs about 2 h. Start now?"));
-        assert_eq!(take_reminder(&conn).unwrap(), None); // said once today
-        assert!(find(essay).unwrap().soon); // the mark on its row stays
-        // time spent on the task shrinks the work left, and two at once are counted
-        conn.execute("UPDATE task SET reminded_at = '2020-01-01T00:00:00Z'", []).unwrap();
+        // time spent on the task shrinks the work left
         block(Some(essay));
-        due_in("A very long title that would not fit in the pet's little speech bubble", 20, None);
-        assert_eq!(
-            take_reminder(&conn).unwrap().as_deref(),
-            Some("“A very long title that would not fit in…” is due in 20 min and needs about 1 h. Start now? 1 more is due soon.")
-        );
         assert_eq!(find(essay).unwrap().work_min.round(), 75.0);
 
         // "Did you submit it?": asked once when an imported task's due time has passed; a typed one is never asked about
         let lab = tasks(&conn).unwrap().into_iter().find(|t| t.title == "Lab 2").unwrap().id;
         assert_eq!([lab, passed, essay].map(|id| find(id).unwrap().ask_submitted), [false, false, false]);
         conn.execute("UPDATE task SET due_date = '2021-03-04' WHERE id = ?1", [lab]).unwrap();
-        assert!(find(lab).unwrap().ask_submitted);
-        assert_eq!(take_reminder(&conn).unwrap().as_deref(), Some("“Lab 2” was due. Did you submit it?"));
-        assert_eq!(take_reminder(&conn).unwrap(), None);
-        assert!(find(lab).unwrap().ask_submitted); // the question stays on its row until it is answered
-        // a new due date that passes is a new question, and a due-soon reminder goes first
-        // (the first question is back-dated to just after the old due date, as it would be in real use)
-        conn.execute(
-            "UPDATE task SET due_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 minute'), due_date = NULL, reminded_at = '2021-03-06T00:00:00Z' WHERE id = ?1",
-            [lab],
-        )
-        .unwrap();
-        let quiz = tasks(&conn).unwrap().into_iter().find(|t| t.title == "Quiz A").unwrap().id;
-        conn.execute("UPDATE task SET due_at = '2021-03-04T10:00:00Z', due_date = NULL WHERE id = ?1", [quiz]).unwrap();
-        due_in("Problem set", 30, None);
-        assert_eq!(take_reminder(&conn).unwrap().as_deref(), Some("“Problem set” is due in 30 min and needs about 1 h. Start now?"));
-        assert_eq!(take_reminder(&conn).unwrap().as_deref(), Some("“Lab 2” was due. Did you submit it? 1 more to check."));
+        assert!(find(lab).unwrap().ask_submitted && !find(lab).unwrap().asked_since_due);
+        // asked by a bubble, before there were cards; a new due time that passes is a new question
+        conn.execute("UPDATE task SET reminded_at = '2021-03-06T00:00:00Z' WHERE id = ?1", [lab]).unwrap();
+        assert!(find(lab).unwrap().ask_submitted && find(lab).unwrap().asked_since_due);
+        conn.execute("UPDATE task SET due_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 minute'), due_date = NULL WHERE id = ?1", [lab]).unwrap();
+        assert!(find(lab).unwrap().ask_submitted && !find(lab).unwrap().asked_since_due);
         set_done(&conn, lab, true).unwrap();
         assert!(!find(lab).unwrap().ask_submitted);
 

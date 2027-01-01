@@ -45,9 +45,11 @@ pub(crate) struct Task {
     pub(crate) soon: bool,             // open, not yet due, and the time left is under twice the work left
     pub(crate) ask_submitted: bool,    // imported, open and past due: the feed can't say whether it was handed in, so the pet asks
     #[serde(skip)]
-    pub(crate) reminded_today: bool,
+    pub(crate) due_at: Option<String>, // as stored, in UTC
     #[serde(skip)]
-    pub(crate) asked_since_due: bool,
+    pub(crate) due_time: Option<String>, // local "HH:MM", for a task due at a time
+    #[serde(skip)]
+    pub(crate) asked_since_due: bool, // by a bubble, before there were cards (the card table knows the rest)
 }
 
 const ASSUMED_ESTIMATE_MIN: f64 = 60.0; // for a task with no estimate, which is most imported ones
@@ -74,54 +76,6 @@ pub(crate) fn minutes_text(minutes: f64) -> String {
     }
 }
 
-/// What the pet says next, if anything: about the tasks that have just become due soon (each once a day),
-/// or else about the imported tasks whose due time has just passed (each once). The ones spoken about are
-/// marked, so the same thing is not said again.
-pub(crate) fn take_reminder(conn: &Connection) -> rusqlite::Result<Option<String>> {
-    let all = tasks(conn)?;
-    let mut soon: Vec<&Task> = all.iter().filter(|t| t.soon && !t.reminded_today).collect();
-    let mut asks: Vec<&Task> = all.iter().filter(|t| t.ask_submitted && !t.asked_since_due).collect();
-    let nearest = |a: &&Task, b: &&Task| a.left_min.partial_cmp(&b.left_min).unwrap_or(std::cmp::Ordering::Equal);
-    soon.sort_by(nearest); // the one due first is the one named
-    asks.sort_by(|a, b| nearest(b, a)); // the one that passed most recently
-    // ponytail: one kind per bubble. If both are waiting, the question comes at the next check, a minute
-    // later, and takes the reminder's place in the bubble.
-    let (spoken, text) = match (soon.first(), asks.first()) {
-        (Some(first), _) => {
-            let more = match soon.len() - 1 {
-                0 => String::new(),
-                1 => " 1 more is due soon.".into(),
-                n => format!(" {n} more are due soon."),
-            };
-            let (left, work) = (minutes_text(first.left_min.unwrap_or(0.0)), minutes_text(first.work_min));
-            let text = format!("“{}” is due in {left} and needs about {work}. Start now?{more}", short_title(&first.title));
-            (soon, text)
-        }
-        (None, Some(first)) => {
-            let more = match asks.len() - 1 {
-                0 => String::new(),
-                n => format!(" {n} more to check."),
-            };
-            let text = format!("“{}” was due. Did you submit it?{more}", short_title(&first.title));
-            (asks, text)
-        }
-        (None, None) => return Ok(None),
-    };
-    for task in spoken {
-        conn.execute("UPDATE task SET reminded_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1", [task.id])?;
-    }
-    Ok(Some(text))
-}
-
-/// The bubble is small, so a long title is cut.
-pub(crate) fn short_title(title: &str) -> String {
-    if title.chars().count() > 40 {
-        title.chars().take(39).chain(['…']).collect()
-    } else {
-        title.into()
-    }
-}
-
 #[derive(Serialize, Clone)]
 pub(crate) struct SameAs {
     pub(crate) id: i64,
@@ -144,7 +98,7 @@ pub(crate) fn tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
                     EXISTS (SELECT 1 FROM task_source_link WHERE task_id = task.id AND removed_at IS NOT NULL),
                     coalesce((SELECT sum((julianday(ended_at) - julianday(started_at)) * 1440) FROM session WHERE task_id = task.id), 0.0),
                     (julianday(coalesce(due_at, datetime(due_date, '+1 day', 'utc'))) - julianday('now')) * 1440,
-                    coalesce(date(reminded_at, 'localtime') = date('now', 'localtime'), 0),
+                    due_at, strftime('%H:%M', due_at, 'localtime'),
                     coalesce(julianday(reminded_at) >= julianday(coalesce(due_at, datetime(due_date, '+1 day', 'utc'))), 0),
                     url IS NOT NULL
              FROM task
@@ -166,16 +120,17 @@ pub(crate) fn tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
                 estimate_min,
                 done,
                 ask_submitted: !done && source.is_some() && left_min.is_some_and(|left| left <= 0.0),
-                asked_since_due: r.get(11)?,
+                asked_since_due: r.get(12)?,
                 source,
                 removed: r.get(7)?,
                 spent_min,
-                page: r.get(12)?,
+                page: r.get(13)?,
                 same_as: None,
                 left_min,
                 work_min,
                 soon: !done && due_soon(left_min, work_min),
-                reminded_today: r.get(10)?,
+                due_at: r.get(10)?,
+                due_time: r.get(11)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -214,10 +169,22 @@ pub(crate) fn merge_tasks(conn: &Connection, typed: i64, imported: i64) -> rusql
         (typed, imported),
     )?;
     tx.execute("UPDATE session SET task_id = ?2 WHERE task_id = ?1", (typed, imported))?;
-    if tx.execute("DELETE FROM task WHERE id = ?1", [typed])? == 0 {
+    if delete_row(&tx, typed)? == 0 {
         return Err(rusqlite::Error::QueryReturnedNoRows);
     }
     tx.commit()
+}
+
+/// Really deletes a task; the only way to. SQLite may give its id to the next task, which must not meet this one's
+/// cards: they close and give up their keys. Their rows stay, so a card's own id is never given twice while a
+/// window may still show it. The other tables with a task's id have foreign keys.
+fn delete_row(tx: &Connection, id: i64) -> rusqlite::Result<usize> {
+    tx.execute(
+        "UPDATE card SET key = 'old:' || id, about = NULL, closed_at = coalesce(closed_at, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+         WHERE kind != 'page' AND about = CAST(?1 AS TEXT)",
+        [id],
+    )?;
+    tx.execute("DELETE FROM task WHERE id = ?1", [id])
 }
 
 /// The courses open imported tasks belong to, with whether each is shown. Unticking one in Settings hides
@@ -264,7 +231,10 @@ pub(crate) fn list_tasks(db: State<Db>) -> Result<Vec<Task>, String> {
 pub(crate) fn set_task_done(db: State<Db>, id: i64, done: bool) -> Result<(), String> {
     match set_done(&lock(&db.0), id, done) {
         Ok(0) => Err(format!("no task with id {id}")),
-        Ok(_) => Ok(()),
+        Ok(_) => {
+            crate::cards::changed();
+            Ok(())
+        }
         Err(e) => Err(e.to_string()),
     }
 }
@@ -272,25 +242,30 @@ pub(crate) fn set_task_done(db: State<Db>, id: i64, done: bool) -> Result<(), St
 /// Deletes a task the user typed. An imported one is only hidden: deleting it would drop its source
 /// link, and the next sync would import it again as new.
 pub(crate) fn remove_task(conn: &Connection, id: i64) -> rusqlite::Result<()> {
-    let hidden = conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    let hidden = tx.execute(
         "UPDATE task SET hidden_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
          WHERE id = ?1 AND EXISTS (SELECT 1 FROM task_source_link WHERE task_id = ?1)",
         [id],
     )?;
     if hidden == 0 {
-        conn.execute("DELETE FROM task WHERE id = ?1", [id])?;
+        delete_row(&tx, id)?;
     }
-    Ok(())
+    tx.commit()
 }
 
 #[tauri::command]
 pub(crate) fn delete_task(db: State<Db>, id: i64) -> Result<(), String> {
-    remove_task(&lock(&db.0), id).map_err(|e| e.to_string())
+    remove_task(&lock(&db.0), id).map_err(|e| e.to_string())?;
+    crate::cards::changed();
+    Ok(())
 }
 
 #[tauri::command]
 pub(crate) fn merge_task(db: State<Db>, typed: i64, imported: i64) -> Result<(), String> {
-    merge_tasks(&lock(&db.0), typed, imported).map_err(|_| "those two tasks can't be merged".to_string())
+    merge_tasks(&lock(&db.0), typed, imported).map_err(|_| "those two tasks can't be merged".to_string())?;
+    crate::cards::changed();
+    Ok(())
 }
 
 /// The page to open for a task. The address came from a feed, so it is checked again.
@@ -313,5 +288,7 @@ pub(crate) fn list_courses(db: State<Db>) -> Result<Vec<Value>, String> {
 
 #[tauri::command]
 pub(crate) fn set_course(db: State<Db>, course: String, shown: bool) -> Result<(), String> {
-    set_course_shown(&lock(&db.0), &course, shown).map_err(|e| e.to_string())
+    set_course_shown(&lock(&db.0), &course, shown).map_err(|e| e.to_string())?;
+    crate::cards::changed();
+    Ok(())
 }

@@ -85,7 +85,7 @@ pub(crate) fn look_away(now: i64) -> i64 {
 /// The same, stored for the next start, and the pet says so.
 pub(crate) fn toggle_away(app: &AppHandle) -> tauri::Result<()> {
     let until = look_away(chrono::Utc::now().timestamp());
-    if let Err(e) = save_away(&lock(&app.state::<Db>().0), until) {
+    if let Err(e) = save_until(&lock(&app.state::<Db>().0), "away_until", until) {
         eprintln!("looking away is not stored: {e}"); // it still holds until the app ends
     }
     #[cfg(target_os = "macos")]
@@ -93,11 +93,12 @@ pub(crate) fn toggle_away(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-pub(crate) fn save_away(conn: &Connection, until: i64) -> rusqlite::Result<()> {
+/// Stores under `key` when something ends, for the next start; 0: it is over.
+pub(crate) fn save_until(conn: &Connection, key: &str, until: i64) -> rusqlite::Result<()> {
     if until == 0 {
-        conn.execute("DELETE FROM setting WHERE key = 'away_until'", [])?;
+        conn.execute("DELETE FROM setting WHERE key = ?1", [key])?;
     } else {
-        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('away_until', ?1)", [until.to_string()])?;
+        conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?1, ?2)", (key, until.to_string()))?;
     }
     Ok(())
 }
@@ -112,7 +113,7 @@ fn still_away(saved: Option<&str>, now: i64) -> i64 {
 pub(crate) fn resume_away(conn: &Connection, now: i64) -> rusqlite::Result<()> {
     let until = still_away(setting(conn, "away_until")?.as_deref(), now);
     AWAY_UNTIL.store(until, Ordering::Relaxed);
-    save_away(conn, until) // without a time that was too far away, or one that is over
+    save_until(conn, "away_until", until) // without a time that was too far away, or one that is over
 }
 
 /// The app's end of the link to the extension, for the one thing the app says after hello.

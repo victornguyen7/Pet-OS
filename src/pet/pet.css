@@ -39,14 +39,25 @@ body {
   --light: radial-gradient(60% 90% at 30% 105%, #e0703cb8, transparent), radial-gradient(60% 90% at 72% 105%, #7e4bd699, transparent);
 }
 
+/* more room, so less light: the words stand on it */
 .notch #shape.open {
+  --light: radial-gradient(60% 90% at 30% 105%, #3b6cf0a8, transparent), radial-gradient(60% 90% at 72% 105%, #7a5cf080, transparent);
   width: var(--open-w);
   height: var(--open-h);
   border-radius: 0 0 24px 24px;
   transition: width 0.35s cubic-bezier(0.2, 1.15, 0.35, 1), height 0.35s cubic-bezier(0.2, 1.15, 0.35, 1), border-radius 0.35s;
 }
 
-.notch #shape.still {
+.notch #shape.open.urgent {
+  --light: radial-gradient(60% 90% at 30% 105%, #e0703c99, transparent), radial-gradient(60% 90% at 72% 105%, #7e4bd68c, transparent);
+}
+
+.notch #shape.has-card {
+  border-radius: 0 0 32px 32px;
+}
+
+.notch #shape.still,
+.notch #shape.still #pet {
   transition: none;
 }
 
@@ -76,6 +87,38 @@ body {
   top: calc((var(--camera, 32px) - 24px) / 2 + 1px);
 }
 
+/* a card has the same 24 on every side */
+.notch .has-card #pet {
+  left: 23px;
+}
+
+.has-card #ring,
+.has-card #count,
+.waiting #ring,
+#shape:not(.waiting) #count {
+  display: none;
+}
+
+/* how many cards wait: an amber dot and the number, in the ring's place */
+#count {
+  position: absolute;
+  right: 11px;
+  top: calc((var(--camera, 32px) - 18px) / 2 + 1px);
+  font: 500 13px/18px system-ui;
+  font-variant-numeric: tabular-nums;
+}
+
+#count::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: #f2be78;
+  vertical-align: 1px;
+}
+
 #ring {
   position: absolute;
   right: 14px;
@@ -101,12 +144,16 @@ body {
   transition: opacity 0.1s;
 }
 
-.notch .open #line {
+.notch .open:not(.has-card) #line {
   opacity: 1;
   transition: opacity 0.2s 0.15s;
 }
 
-/* the whole strip opens the app */
+/* the whole strip brings a waiting card back, or opens the app */
+.has-card #open {
+  display: none;
+}
+
 #open {
   position: absolute;
   inset: 0;
@@ -115,30 +162,188 @@ body {
   opacity: 0;
 }
 
-/* ---- In the middle of the screen: 264 x 294, as MIDDLE in notch.rs ---- */
+/* ---- Cards: in the notch, below the camera; in the middle of the screen, the whole window ---- */
 
-.drift #ring,
-.drift #open {
+#card {
+  width: 560px;
+  padding: 16px 24px 24px;
+}
+
+/* hidden, not only see-through: VoiceOver must not find the buttons of a card that is not there */
+.notch #card {
+  position: absolute;
+  top: var(--camera, 32px);
+  left: 50%;
+  translate: -50%;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.1s, visibility 0s 0.1s;
+}
+
+.notch .has-card #card {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.2s 0.15s;
+}
+
+.notch #card.drift {
+  width: 420px;
+}
+
+/* beside the camera, never behind it: the strip at rest is the notch and 48 on each side */
+#top {
+  position: absolute;
+  right: 24px;
+  bottom: 100%;
+  height: var(--camera, 32px);
+  max-width: calc((100% - var(--rest-w, 281px) + 96px) / 2 - 32px);
+  font-size: 13px;
+  line-height: calc(var(--camera, 32px) + 2px);
+}
+
+#head {
+  display: flex;
+  gap: 24px;
+  align-items: center;
+}
+
+#head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+#title {
+  font: 600 21px/28px system-ui;
+}
+
+#card.page #title {
+  font: 600 19px/26px system-ui;
+}
+
+#sub,
+#rows li {
+  line-height: 20px;
+  color: #9aa6ba;
+}
+
+#card:is(.tasks, .due) #sub,
+#rows li span:last-child {
+  color: #f2be78; /* due today */
+}
+
+#card.tasks #sub.late,
+#rows li.late span:last-child {
+  color: #ffa08c; /* overdue, which the words say too */
+}
+
+#left {
+  font: 500 26px/32px system-ui;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* a long name ends in an ellipsis and never pushes anything out */
+#top,
+#title,
+#sub,
+#rows li span:first-child,
+#buttons button {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#rows {
+  padding: 0;
+  list-style: none;
+}
+
+#rows:not(:empty) {
+  margin-top: 12px;
+  padding-top: 7px;
+  border-top: 1px solid #ffffff1a;
+}
+
+#rows li {
+  display: flex;
+  gap: 24px;
+  justify-content: space-between;
+  padding: 4px 0;
+}
+
+#rows li span:first-child {
+  color: #d9dfea;
+}
+
+#rows li span:last-child {
+  flex: none;
+}
+
+#buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+#buttons button {
+  flex: none;
+  height: 36px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 18px;
+  background: #ffffff1f;
+  color: #f5f7fb;
+  font: 500 14px system-ui;
+}
+
+#card:not(.page) #buttons button:first-child:not(:only-child) {
+  flex: 0 1 auto;
+  min-width: 0;
+  background: #f3f6fc;
+  color: #0a0e17;
+  font-weight: 600;
+}
+
+#card.page #buttons {
+  margin-top: 28px;
+}
+
+#card.page #buttons button {
+  flex: 1;
+  height: 40px;
+  border-radius: 20px;
+}
+
+#buttons button:active {
+  opacity: 0.7;
+}
+
+/* ---- In the middle of the screen: two windows, CARD and PET in notch.rs ---- */
+
+:is(.drift, .slime) :is(#line, #ring, #count, #open),
+.drift #pet,
+.slime #card {
   display: none;
 }
 
-.drift #line {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 96px;
-  padding: 8px 20px;
+.drift #shape {
+  height: 100vh;
+  border: 1px solid transparent;
   border-radius: 30px;
-  text-align: center;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-  background: radial-gradient(60% 60% at 30% 108%, #e0703c99, transparent), radial-gradient(60% 60% at 72% 108%, #7e4bd68c, transparent), #000;
+  background: radial-gradient(60% 90% at 30% 105%, #e0703c99, transparent) padding-box, radial-gradient(60% 90% at 72% 105%, #7e4bd68c, transparent) padding-box, linear-gradient(#000, #000) padding-box,
+    linear-gradient(transparent, #ffffff3d) border-box, #000 border-box;
 }
 
-.drift #pet {
+.drift #card {
+  width: 100%;
+  padding: 25px 23px;
+}
+
+.slime #pet {
   --cell: 11px;
-  margin-top: 12px;
+  position: absolute;
+  left: calc(50% - 132px);
+  bottom: 0;
 }
 
 /* ---- The slime: a 24 x 16 pixel grid, drawn at --cell a pixel ---- */
@@ -176,10 +381,6 @@ body {
   letter-spacing: calc(0.4 * var(--cell));
 }
 
-.drift #pet {
-  position: relative;
-}
-
 /* drawn on the same grid as the slime */
 #headphones {
   position: absolute;
@@ -195,25 +396,38 @@ body {
 /* ---- Motion ---- */
 
 .notch #pet,
-.drift #shape {
-  transition: opacity 0.15s, translate 0.15s, scale 0.4s;
+:is(.drift, .slime) #shape {
+  transition: opacity 0.15s, translate 0.15s, scale 0.4s, left 0.22s;
 }
 
 .notch .gone #pet,
-.drift #shape.gone {
+:is(.drift, .slime) #shape.gone {
   opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
   /* everything fades, nothing moves */
-  .notch #shape,
   .notch #shape.open,
   #pet,
   .notch #pet {
     transition: opacity 0.15s;
   }
 
-  .drift #shape {
+  /* the black stays until the words on it are gone */
+  .notch #shape {
+    transition: width 0s 0.15s, height 0s 0.15s;
+  }
+
+  .notch #card {
+    transition: opacity 0.15s, visibility 0s 0.15s;
+  }
+
+  .notch .has-card #card,
+  .notch .open:not(.has-card) #line {
+    transition: opacity 0.15s;
+  }
+
+  :is(.drift, .slime) #shape {
     animation: fade 0.15s;
   }
 }
@@ -224,11 +438,11 @@ body {
     translate: 0 12px;
   }
 
-  .drift #shape {
+  :is(.drift, .slime) #shape {
     animation: land 0.5s cubic-bezier(0.2, 1.15, 0.35, 1);
   }
 
-  .drift #shape.gone {
+  :is(.drift, .slime) #shape.gone {
     translate: 0 -100px;
     transition: opacity 0.35s, translate 0.35s ease-in;
   }

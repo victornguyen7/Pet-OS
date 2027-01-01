@@ -10,12 +10,15 @@ use crate::browser::paused;
 use crate::db::{lock, setting, Db};
 use crate::rules::pet::{Look, Pet};
 
-// ---- The pet's two windows (N-1, N-2): the strip in the notch, and the pet in the middle of the screen ----
+// ---- The pet's windows (N-1, N-2): the strip in the notch, and in the middle of the screen a card and the pet ----
 //
-// The only code that talks to AppKit about them. Neither ever takes the keyboard.
+// The only code that talks to AppKit about them. None ever takes the keyboard. The pet in the middle has a window
+// of its own, which lets every click through: the card's window is black all over, so nothing see-through is in
+// the way of the app below.
 
 const NOTCH: &str = "notch";
 const DRIFT: &str = "drift";
+const SLIME: &str = "slime";
 
 /// How far the black shape curves outward at the top of the screen, on each side.
 const SHOULDER: f64 = 10.0;
@@ -24,8 +27,10 @@ const SIDE: f64 = 48.0;
 const LIP: f64 = 2.0;
 /// Where a screen has no notch.
 const NO_NOTCH: NSSize = NSSize { width: 185.0, height: 32.0 };
-/// The pet in the middle, its line above it, and room to rock (src/pet/pet.css).
-const MIDDLE: NSSize = NSSize { width: 264.0, height: 294.0 };
+/// In the middle of the screen: the card, a gap, and the pet (264 x 176) below it, with room to rock and hop
+/// (src/pet/pet.css).
+const CARD: NSSize = NSSize { width: 420.0, height: 156.0 };
+const PET: NSSize = NSSize { width: 300.0, height: 188.0 };
 /// The pet's way home, before its window closes: `leave` in src/pet/pet.css, and some room.
 const LEAVE: Duration = Duration::from_millis(450);
 
@@ -83,9 +88,11 @@ fn window(shape: NSRect) -> NSRect {
     NSRect::new(NSPoint::new(origin.x - SHOULDER, origin.y), NSSize::new(size.width + 2.0 * SHOULDER, size.height))
 }
 
-fn centered(screen: NSRect, size: NSSize) -> NSRect {
-    let (x, y) = (screen.origin.x + (screen.size.width - size.width) / 2.0, screen.origin.y + (screen.size.height - size.height) / 2.0);
-    NSRect::new(NSPoint::new(x.floor(), y.floor()), size)
+/// The card and the pet under it, together in the middle of the screen.
+fn centered(screen: NSRect) -> [(&'static str, NSRect); 2] {
+    let x = |size: NSSize| (screen.origin.x + (screen.size.width - size.width) / 2.0).floor();
+    let y = (screen.origin.y + (screen.size.height - CARD.height - PET.height) / 2.0).floor();
+    [(DRIFT, NSRect::new(NSPoint::new(x(CARD), y + PET.height), CARD)), (SLIME, NSRect::new(NSPoint::new(x(PET), y), PET))]
 }
 
 fn screens(main: MainThreadMarker) -> Vec<Screen> {
@@ -99,8 +106,28 @@ fn screens(main: MainThreadMarker) -> Vec<Screen> {
 }
 
 /// The pet jumps to the screen with the keyboard: that is where the user is.
-fn middle(main: MainThreadMarker) -> Option<NSRect> {
-    Some(centered(NSScreen::mainScreen(main)?.frame(), MIDDLE))
+fn middle() -> Option<[(&'static str, NSRect); 2]> {
+    Some(centered(NSScreen::mainScreen(MainThreadMarker::new()?)?.frame()))
+}
+
+/// Whether the app in front is in full screen. No permission is needed: macOS tells every app which parts of the
+/// screen the one in front has taken. HideMenuBar: a slide show that covers the screen without a Space of its own.
+/// On the main thread.
+fn full_screen() -> bool {
+    use objc2_app_kit::{NSApplication, NSApplicationPresentationOptions as Options};
+    let Some(main) = MainThreadMarker::new() else { return false };
+    let now = NSApplication::sharedApplication(main).currentSystemPresentationOptions();
+    now.intersects(Options::FullScreen | Options::HideMenuBar)
+}
+
+/// The same, asked from another thread, which must hold no lock. If the main thread is busy for long, the cards
+/// are held back: the next minute asks again.
+pub(crate) fn in_full_screen(app: &AppHandle) -> bool {
+    let (tell, answer) = std::sync::mpsc::channel();
+    let _ = app.run_on_main_thread(move || {
+        let _ = tell.send(full_screen());
+    });
+    answer.recv_timeout(Duration::from_secs(2)).unwrap_or(true)
 }
 
 // ---- The windows ----
@@ -109,7 +136,7 @@ fn middle(main: MainThreadMarker) -> Option<NSRect> {
 #[derive(Default)]
 struct Shown(Mutex<(Pet, Look)>);
 
-static APP: OnceLock<AppHandle> = OnceLock::new();
+pub(crate) static APP: OnceLock<AppHandle> = OnceLock::new();
 
 objc2::define_class!(
     #[unsafe(super(objc2::runtime::NSObject))]
@@ -129,8 +156,10 @@ objc2::define_class!(
 /// A screen was plugged in, taken away or changed, or the lid moved.
 fn screens_changed(app: &AppHandle) {
     let _ = app.emit_to(NOTCH, "screens", ()); // the page asks for its place again, with the size it needs
-    if let (Ok(panel), Some(frame)) = (app.get_webview_panel(DRIFT), MainThreadMarker::new().and_then(middle)) {
-        panel.as_panel().setFrame_display(frame, true);
+    for (label, frame) in middle().into_iter().flatten() {
+        if let Ok(panel) = app.get_webview_panel(label) {
+            panel.as_panel().setFrame_display(frame, true);
+        }
     }
 }
 
@@ -171,6 +200,7 @@ fn panel(app: &AppHandle, label: &str, frame: NSRect) -> tauri::Result<()> {
         .with_window(|w| w.decorations(false).transparent(true).accept_first_mouse(true).resizable(false).focused(false))
         .build()?;
     panel.as_panel().setCanHide(false); // Cmd+H and hide_panel are about the app window
+    panel.as_panel().setIgnoresMouseEvents(label == SLIME);
     panel.as_panel().setFrame_display(frame, true);
     panel.show();
     Ok(())
@@ -196,11 +226,17 @@ pub(crate) fn place_notch(app: AppHandle, width: f64, below: f64) -> Result<Plac
 }
 
 /// Sends the newest look to the pet's windows. Only on the main thread, so an older one never arrives last.
-/// A window that has just loaded asks for it.
-#[tauri::command]
-pub(crate) fn pet(app: AppHandle) {
+fn send(app: &AppHandle) {
     let look = lock(&app.state::<Shown>().0).1.clone();
     let _ = app.emit("pet", look);
+}
+
+/// A window that has just loaded asks for the look. Not answered on the spot: Tauri's own work of registering the
+/// page's listener may still be in the main thread's queue, and the answer has to come after it.
+#[tauri::command(async)]
+pub(crate) fn pet(app: AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || send(&handle));
 }
 
 /// Tells the pet something, and shows what changed.
@@ -216,13 +252,14 @@ pub(crate) fn tell(app: &AppHandle, say: impl FnOnce(&mut Pet, i64)) {
         if look == *last {
             return;
         }
-        let speaks = !look.text.is_empty() && look.text != last.text;
+        let id = |look: &Look| look.card.as_ref().map(|card| card.id);
+        let speaks = (!look.text.is_empty() && look.text != last.text) || (look.card.is_some() && id(&look) != id(last));
         *last = look;
         speaks
     };
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        pet(handle.clone());
+        send(&handle);
         // something new to say brings a hidden pet back
         if let (true, Some(strip)) = (speaks, strip(&handle)) {
             strip.show();
@@ -231,10 +268,34 @@ pub(crate) fn tell(app: &AppHandle, say: impl FnOnce(&mut Pet, i64)) {
     });
 }
 
-/// Something may have ended by the clock: a note, looking away, or the pet's minute in the middle. The monitor
-/// calls it every 5 seconds.
+/// Something may have ended by the clock: a note, an open card, looking away, or the pet's minute in the middle. The
+/// monitor calls it every 5 seconds, so a card is open for 15 to 20.
 pub(crate) fn refresh(app: &AppHandle) {
-    tell(app, |_, _| {});
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        // macOS tells a page about the pointer only in the window with the keyboard, which this one never has
+        let pointer: NSPoint = unsafe { msg_send![objc2::class!(NSEvent), mouseLocation] };
+        let over = strip(&handle).is_some_and(|strip| contains(strip.as_panel().frame(), pointer));
+        tell(&handle, |pet, now| if over { pet.hold(now) });
+    });
+}
+
+fn contains(NSRect { origin, size }: NSRect, p: NSPoint) -> bool {
+    // the top edge is in: that is where the pointer stops at the top of the screen
+    (origin.x..origin.x + size.width).contains(&p.x) && (origin.y..=origin.y + size.height).contains(&p.y)
+}
+
+/// The card that is open, and whether the pet is showing or saying anything.
+pub(crate) fn showing(app: &AppHandle) -> (Option<i64>, bool) {
+    let now = chrono::Utc::now().timestamp();
+    let shown = app.state::<Shown>();
+    let (pet, look) = &*lock(&shown.0);
+    (pet.open.as_ref().filter(|(_, until)| now < *until).map(|(card, _)| card.id), look.card.is_some() || !look.text.is_empty())
+}
+
+/// The user said so on a drift card: no nudge, no blocked site, and only "Due soon" cards.
+pub(crate) fn on_break(app: &AppHandle, now: i64) -> bool {
+    lock(&app.state::<Shown>().0).0.on_break(now)
 }
 
 fn strip(app: &AppHandle) -> Option<PanelHandle<Wry>> {
@@ -264,14 +325,18 @@ fn in_the_middle(app: &AppHandle) -> bool {
     visible(app) && lock(&app.state::<Shown>().0).1.middle
 }
 
-/// Makes the window in the middle, or closes it once the pet has gone home. On the main thread.
+/// Makes the windows in the middle, or closes them once the pet has gone home. On the main thread.
 fn follow(app: &AppHandle) {
-    let (sitting, wanted) = (app.get_webview_panel(DRIFT).is_ok(), in_the_middle(app));
-    if wanted && !sitting {
-        if let Some(Err(e)) = MainThreadMarker::new().and_then(middle).map(|frame| panel(app, DRIFT, frame)) {
-            eprintln!("the pet could not come to the middle: {e}");
+    let sitting = [DRIFT, SLIME].iter().any(|label| app.get_webview_panel(label).is_ok());
+    if in_the_middle(app) {
+        for (label, frame) in middle().into_iter().flatten() {
+            if app.get_webview_panel(label).is_err() {
+                if let Err(e) = panel(app, label, frame) {
+                    eprintln!("the pet could not come to the middle: {e}");
+                }
+            }
         }
-    } else if sitting && !wanted {
+    } else if sitting {
         let app = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(LEAVE);
@@ -280,9 +345,11 @@ fn follow(app: &AppHandle) {
                 if in_the_middle(&handle) {
                     return; // it was called back meanwhile
                 }
-                // to_window makes it an ordinary window again, which Tauri knows how to end
-                if let Some(Err(e)) = handle.get_webview_panel(DRIFT).ok().and_then(|p| p.to_window()).map(|w| w.destroy()) {
-                    eprintln!("the pet's window in the middle did not close: {e}");
+                for label in [DRIFT, SLIME] {
+                    // to_window makes it an ordinary window again, which Tauri knows how to end
+                    if let Some(Err(e)) = handle.get_webview_panel(label).ok().and_then(|p| p.to_window()).map(|w| w.destroy()) {
+                        eprintln!("the pet's window in the middle did not close: {e}");
+                    }
                 }
             });
         });
@@ -326,6 +393,33 @@ mod tests {
     }
 
     #[test]
+    fn every_card_hangs_from_the_top_and_fits() {
+        // width and height below the camera of each card, as src/pet/pet.css draws it
+        for (width, below) in [(560.0, 154.0), (560.0, 248.0), (560.0, 144.0), (420.0, 144.0)] {
+            for screen in [macbook(0.0, 0.0), macbook(-1512.0, 98.0), plain(0.0, 0.0, 1920.0, 1080.0), plain(-1280.0, -720.0, 1280.0, 720.0)] {
+                let (card, edge) = (shape(&screen, width, below), screen.frame);
+                assert_eq!(card.size, NSSize::new(width, 32.0 + below)); // the notch, and a screen without one, are 32 high
+                assert_eq!(card.origin.y + card.size.height, edge.origin.y + edge.size.height);
+                assert_eq!(card.origin.x + width / 2.0, edge.origin.x + edge.size.width / 2.0);
+                let around = window(card);
+                assert!(contains(edge, around.origin) && around.size.width == width + 2.0 * SHOULDER);
+            }
+        }
+        // the card in the middle touches the room the pet hops in, and both are on the smallest screen
+        for screen in [rect(0.0, 0.0, 1512.0, 982.0), rect(-1024.0, 0.0, 1024.0, 640.0)] {
+            let [(_, card), (_, pet)] = centered(screen);
+            assert!(card.origin.y == pet.origin.y + pet.size.height && contains(screen, card.origin) && contains(screen, pet.origin));
+        }
+    }
+
+    #[test]
+    fn the_pointer_is_over_the_shape_up_to_the_top_edge() {
+        let strip = window(shape(&macbook(0.0, 0.0), 0.0, 0.0));
+        assert!(contains(strip, NSPoint::new(756.0, 982.0)) && contains(strip, NSPoint::new(605.0, 948.0)));
+        assert!(!contains(strip, NSPoint::new(604.0, 970.0)) && !contains(strip, NSPoint::new(756.0, 947.0)));
+    }
+
+    #[test]
     fn a_screen_without_a_notch_gets_the_same_shape_at_the_top_center() {
         assert_eq!(shape(&plain(0.0, 0.0, 1920.0, 1080.0), 0.0, 0.0), rect(819.0, 1046.0, 281.0, 34.0));
         // macOS gives a height but no areas beside it: not a notch as wide as the screen
@@ -340,7 +434,7 @@ mod tests {
             let all = [plain(0.0, 0.0, 1920.0, 1080.0), macbook(x, y)];
             assert_eq!(shape(pick(&all).unwrap(), 0.0, 0.0), rect(615.0 + x, 948.0 + y, 281.0, 34.0));
             // and the middle is the middle of the screen that is given
-            assert_eq!(centered(all[1].frame, MIDDLE), rect(624.0 + x, 344.0 + y, 264.0, 294.0));
+            assert_eq!(centered(all[1].frame), [(DRIFT, rect(546.0 + x, 507.0 + y, 420.0, 156.0)), (SLIME, rect(606.0 + x, 319.0 + y, 300.0, 188.0))]);
         }
         // no notch anywhere (the lid is closed): the main screen
         let all = [plain(0.0, 0.0, 1920.0, 1080.0), plain(-2560.0, 100.0, 2560.0, 1440.0)];

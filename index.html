@@ -8,12 +8,28 @@
     <script type="module" src="/src/pet/main.ts"></script>
   </head>
   <body>
-    <!-- one page for both of the pet's windows: main.ts puts "notch" or "drift" on the body -->
+    <!-- one page for the pet's three windows: main.ts puts "notch", "drift" (the card in the middle of the screen)
+         or "slime" (the pet under it) on the body -->
     <main id="shape">
       <p id="line" role="status"></p>
       <div id="pet" class="waking" role="img" aria-label="Pet"><span id="headphones"></span></div>
       <span id="ring" role="progressbar" aria-label="Today's study and work toward your daily goal" aria-valuemin="0" aria-valuemax="100"></span>
+      <span id="count" aria-hidden="true"></span>
       <button id="open" aria-label="Pet Agent: open the app"></button>
+      <section id="card" aria-labelledby="title">
+        <p id="top"></p>
+        <div id="text" role="status">
+          <div id="head">
+            <div>
+              <h2 id="title"></h2>
+              <p id="sub"></p>
+            </div>
+            <p id="left"></p>
+          </div>
+          <ul id="rows"></ul>
+        </div>
+        <div id="buttons"></div>
+      </section>
     </main>
   </body>
 </html>

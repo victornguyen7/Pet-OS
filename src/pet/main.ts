@@ -1,31 +1,35 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { answerCard, type Card } from "../card";
 import { onStreak } from "../streak";
 
-// The strip in the notch, and the pet in the middle of the screen: two windows, one page. Rust decides what
-// the pet looks like, what it says and where it is; this only draws it.
+// The strip in the notch, and in the middle of the screen a card and the pet: three windows, one page. Rust
+// decides what the pet looks like, what it says and where it is; this only draws it.
 
 // Mirrors Look in src-tauri/src/rules/pet.rs
 type Look = {
   pose: "idle" | "watching" | "relaxing" | "nudging" | "happy";
   headphones: boolean;
   glance: boolean; // it leans over for a moment
-  middle: boolean; // in the middle of the screen, not in the notch
+  middle: boolean; // in the middle of the screen with its card, not in the notch
   urgent: boolean; // the warm light
-  text: string; // empty: it says nothing
+  text: string; // words without buttons; empty: none
+  card: Card | null; // the open card; never with text
+  waiting: number; // how many more cards there are
 };
 const POSES = { idle: "resting", watching: "watching", relaxing: "lying down", nudging: "nudging you", happy: "happy" };
 
 const $ = (id: string) => document.getElementById(id)!;
 const [shape, line, pet, ring] = [$("shape"), $("line"), $("pet"), $("ring")];
-const inNotch = getCurrentWindow().label === "notch";
-document.body.className = inNotch ? "notch" : "drift";
+const where = getCurrentWindow().label; // "notch", or "drift" and "slime" in the middle
+const inNotch = where === "notch";
+document.body.className = where;
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 let glanced = false;
-let said = "";
+let says: Pick<Look, "text" | "card"> = { text: "", card: null };
 
 function draw(look: Look) {
   // once it is called home, the pet in the middle only leaves; the notch has the new words
@@ -39,43 +43,86 @@ function draw(look: Look) {
     pet.animate([{ rotate: "0deg" }, { rotate: "-8deg" }, { rotate: "8deg" }, { rotate: "0deg" }], { duration: 900, iterations: 2 });
   glanced = look.glance;
 
-  if (!inNotch) line.textContent = look.text;
-  else if (look.text !== said || look.middle) {
-    said = look.middle ? "" : look.text;
-    place();
+  if (where === "drift" && look.card) fill(look.card);
+  if (!inNotch) return;
+  shape.classList.toggle("waiting", look.waiting > 0);
+  $("count").textContent = look.waiting > 9 ? "9+" : String(look.waiting);
+  const cards = `${look.waiting} ${look.waiting === 1 ? "card" : "cards"} waiting`;
+  $("open").setAttribute("aria-label", look.waiting ? `Pet Agent: ${cards}, show the first` : "Pet Agent: open the app");
+  const now = look.middle ? { text: "", card: null } : { text: look.text, card: look.card };
+  if (JSON.stringify(now) !== JSON.stringify(says)) {
+    says = now;
+    place().catch(console.error);
   }
+}
+
+/** Puts a card's words and buttons on the page. They come from feeds and sites, so only ever as text. */
+function fill(card: Card) {
+  const box = $("card");
+  box.className = card.kind;
+  for (const part of ["top", "title", "sub", "left"] as const) $(part).textContent = card[part];
+  $("sub").classList.toggle("late", card.late);
+  $("rows").replaceChildren(
+    ...card.rows.map(([name, due, late]) => {
+      const li = document.createElement("li");
+      li.classList.toggle("late", late);
+      li.append(...[name, due].map((text) => Object.assign(document.createElement("span"), { textContent: text })));
+      return li;
+    }),
+  );
+  const buttons = $("buttons");
+  buttons.inert = false;
+  buttons.replaceChildren(
+    ...card.buttons.map(({ answer, text }) => {
+      const button = document.createElement("button");
+      button.textContent = text;
+      button.setAttribute("aria-describedby", "title"); // "Yes" alone does not say to what
+      button.onclick = () => {
+        buttons.inert = true; // the card goes when Rust has stored the answer
+        answerCard(card, answer).catch((e) => {
+          console.error(e);
+          buttons.inert = false;
+        });
+      };
+      return button;
+    }),
+  );
 }
 
 // ---- The black shape in the notch. Its window is exactly as big, so clicks beside it reach the app below:
 // it grows before the shape does, and shrinks after it ----
 
-const WIDTH = 300; // with a line; as `#line` in pet.css
 const CLOSING = 240; // ms: the shape is back up by then
 let turn = 0;
 
 async function place() {
   const mine = ++turn;
-  const open = !!said;
+  const { text, card } = says;
+  const open = !!(text || card);
   const wasOpen = shape.classList.contains("open");
-  if (open) line.textContent = said;
-  else if (wasOpen) {
-    shape.classList.remove("open");
+  if (!open && wasOpen) {
+    $("buttons").inert = true;
+    shape.classList.remove("open", "has-card");
     await wait(CLOSING);
     if (mine !== turn) return; // something new to say came meanwhile
-    line.textContent = "";
   }
-  // the numbers are the black shape's, and how far down the camera reaches (notch.rs)
-  const size = { width: open ? WIDTH : 0, below: open ? line.offsetHeight + 26 : 0 };
+  line.textContent = text;
+  if (card) fill(card);
+  // as wide as pet.css makes it, also while it is still hidden. The numbers that come back are the black shape's,
+  // and how far down the camera reaches (notch.rs)
+  const box = card ? $("card") : line;
+  const size = open ? { width: box.offsetWidth + (card ? 0 : 48), below: box.offsetHeight + (card ? 0 : 26) } : { width: 0, below: 0 };
   const at = await invoke<{ width: number; height: number; camera: number }>("place_notch", size);
   if (mine !== turn) return;
   const name = open ? "open" : "rest";
-  shape.classList.toggle("still", open === wasOpen); // another line, or another screen: nothing to animate
+  shape.classList.toggle("still", open === wasOpen); // other words, or another screen: nothing to animate
   shape.style.setProperty(`--${name}-w`, `${at.width}px`);
   shape.style.setProperty(`--${name}-h`, `${at.height}px`);
   shape.style.setProperty("--camera", `${at.camera}px`);
   shape.offsetHeight; // the new size counts from here on
   shape.classList.remove("still");
   shape.classList.toggle("open", open);
+  shape.classList.toggle("has-card", !!card);
 }
 
 // ---- Start ----
