@@ -10,7 +10,7 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 4. **A failure goes in `issues.md`** with how to see it again. It is closed only after someone other than the fixer has tested it.
 5. **Smallest change that works.** Follow the code already here. No new dependency without a reason written below.
 6. **Private data stays out of code, tests, logs and docs:** nothing from `data/`, the user's school, housing, bank or other personal sites, real page titles, feed addresses or tokens. Tests use made-up data.
-7. **Do not install a LaunchAgent, open the user's apps or take over the screen** as part of an automatic test. Those checks are listed for the user.
+7. **Never use `screencapture`, or anything else that makes macOS ask the user for a permission.** Do not install a LaunchAgent, open the user's apps or take over the screen** as part of an automatic test. Those checks are listed for the user.
 8. **Only the lead edits the status table and commits.** Others add to the log and to `issues.md`.
 9. **One `cargo` command at a time.** The Mac has 8 GB of memory.
 10. **Commits and pull requests name only `victornguyen7`.** No Claude or Claude Code as author or co-author, and no "Generated with" line.
@@ -21,7 +21,9 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | --- | --- | --- |
 | 0 | Notch test | Done, tested by the user |
 | 1 | Study Pet's code moved here, new identity | Done, tested by a second agent |
-| 2 | Always on | In progress |
+| 2a | Menu bar icon, no Dock icon, Quit and Cmd+Q; issues 7 to 9 | In progress |
+| 2b | Login item, restart after a crash, one copy, off switch | Not started |
+| 2c | Wake, stored look-away, parts recover alone | Not started |
 | 3 | Notch, cards, Life, task addresses, black app | Not started |
 | 3b | Classifier and fixes | Not started |
 | 4 | Move the history, measure a day | Not started |
@@ -64,3 +66,11 @@ Checks nobody else can do. Empty for now.
   - **Real app:** the dev app ran about 50 seconds without an error and made a version 4 file without `preset`. Everything started was stopped and its `pet.db` deleted. Study Pet's Chrome host file did not change.
   - **Not checked:** the extension in Chrome, the windows by eye, feeds and Google sign-in, running beside Study Pet (it was closed), and a release build.
 - **Dec 31, 2026 · lead:** the repository is public at github.com/victornguyen7/Pet-OS. The author's own sites moved from `training/` to `data/sites.json`; training loads exactly the same visits and rules as before. Pushed after each tested feature.
+- **Dec 31, 2026 · fixer, before step 2:** #3, #4, #5 and #6 fixed, waiting for a test. If `pet.db` cannot be opened, copied or upgraded, or is from a newer app, the user sees a message and the app ends with code 0. Vite is 8.4.6. `google_calendar_oauth.md` is a shorter, generic version of Study Pet's guide.
+  - **Decision:** macOS draws the message (`CFUserNotificationDisplayAlert`, no new crate), not `NSAlert`. `NSAlert` would let the pet's page run behind it and call commands with no database, and a background app's alert can open behind other windows.
+  - **Checks:** `npm run build` passes and `npm audit` is clean. `cargo test`: 71 passed, 0 failed, 2 skipped; one test is new. Vite answers on port 1430. With made-up files (not a database, version 5, blocked copy), the dev app gave the right text and code 0 and left the file's bytes unchanged; for this, a stand-in answered the message. The real message's window was seen in the window list.
+  - **Not checked:** the message by eye, pressing its OK button, and a release build.
+- **Dec 31, 2026 · tester, fixes before step 2:** #3, #4, #5 and #6 pass and are closed. New: #7 (an error later in `setup` still aborts with 134; fix it before the LaunchAgent), #8 (the message's wording) and #9 (course codes in test data).
+  - **Checks:** `cargo test`: 71 passed, 0 failed, 2 skipped. `npm run build` passes, `npm audit` is clean. The dev app was started with made-up files: not a database, blocked copy, failing step, version 5 with and without unfinished work, locked, read-only, damaged, and a folder. All gave the right text and code 0, and no row was lost. With the cause gone, the blocked and the half-upgraded file opened with every row.
+  - **How:** a stand-in answered the message. macOS's real one was also called twice with a 5 second limit, so it closed by itself. All `pet.db*` files made were deleted.
+  - **Not checked:** the message by eye, a full disk, and a release build.

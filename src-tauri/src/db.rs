@@ -125,12 +125,18 @@ fn version(conn: &Connection) -> rusqlite::Result<i64> {
     conn.query_row("PRAGMA user_version", [], |r| r.get(0))
 }
 
+const NEWER: &str = "pet.db was made by a newer Pet Agent";
+
 /// Opens pet.db and brings it up to date. A file from an older version is first copied beside itself,
-/// as pet.db.v3 for version 3; if that copy cannot be made, the file is left as it was.
+/// as pet.db.v3 for version 3; if that copy cannot be made, the file is left as it was. A file from a
+/// newer version is refused before anything is written to it.
 pub(crate) fn open(path: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
     let existed = path.exists();
     let conn = Connection::open(path)?;
     let version = version(&conn)?;
+    if version > STEPS.len() as i64 {
+        return Err(NEWER.into());
+    }
     if existed && version < STEPS.len() as i64 {
         let (copy, part) = (path.with_extension(format!("db.v{version}")), path.with_extension("db.part"));
         // SQLite makes the copy, so work a crash left in the journal is in it; the rename keeps an
@@ -141,6 +147,16 @@ pub(crate) fn open(path: &Path) -> Result<Connection, Box<dyn std::error::Error>
     }
     init_db(&conn)?;
     Ok(conn)
+}
+
+/// What the user is told when `open` fails. The error itself goes to the log only: it can hold SQL.
+pub(crate) fn open_failed_text(error: &dyn std::error::Error, file: &Path) -> String {
+    let what = if error.to_string() == NEWER {
+        "It was made by a newer Pet Agent. Install the newest Pet Agent, then open it again."
+    } else {
+        "It could not be opened, or could not be updated for this version. Check that your disk is not full, then open Pet Agent again."
+    };
+    format!("{what}\n\nYour data was left as it was, in this file:\n{}", file.display())
 }
 
 /// Finished days since the switch that have something noted and no saved total yet, oldest first.
@@ -277,6 +293,30 @@ mod tests {
         assert!(open(&dir.join("old.db")).is_err());
         assert!(version(&old).unwrap() == 3 && has_preset(&old));
         drop(old);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_from_a_newer_app_is_refused_and_left_unchanged() {
+        let dir = std::env::temp_dir().join(format!("pet-agent-newer-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("pet.db");
+        let newer = Connection::open(&file).unwrap();
+        newer.execute_batch(include_str!("../fixtures/v3.sql")).unwrap();
+        newer.pragma_update(None, "user_version", STEPS.len() as i64 + 1).unwrap();
+        drop(newer);
+        let before = std::fs::read(&file).unwrap();
+
+        let error = open(&file).unwrap_err();
+        assert!(open_failed_text(&*error, &file).contains("made by a newer Pet Agent"));
+        assert!(std::fs::read(&file).unwrap() == before);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1); // no copy, no journal
+
+        // any other failure has its own words
+        std::fs::write(&file, "not a database, and long enough for SQLite to look at it. ".repeat(20)).unwrap();
+        let text = open_failed_text(&*open(&file).unwrap_err(), &file);
+        assert!(text.contains("could not be opened") && text.contains("left as it was"), "{text}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

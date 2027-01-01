@@ -51,8 +51,14 @@ pub fn run() {
             } else {
                 app.path().app_data_dir()?
             };
-            std::fs::create_dir_all(&dir)?;
-            let conn = db::open(&dir.join("pet.db"))?;
+            let file = dir.join("pet.db");
+            let opened = std::fs::create_dir_all(&dir).map_err(Into::into).and_then(|()| db::open(&file));
+            let conn = opened.unwrap_or_else(|e| {
+                eprintln!("could not open the database: {e}");
+                #[cfg(target_os = "macos")]
+                windows::alert("Pet Agent can't open your data", &db::open_failed_text(&*e, &file));
+                std::process::exit(0) // any other code makes launchd start the app again, in a loop
+            });
             move_feed_urls_to_keychain(&conn, &app.config().identifier)?;
             app.manage(Db(Mutex::new(conn)));
             // pages from the Chrome extension; the pet works without them
