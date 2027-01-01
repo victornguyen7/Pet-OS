@@ -89,7 +89,7 @@ pub(crate) fn modes_day(app: AppHandle, day: Option<String>) -> Result<Value, St
     Ok(labeled)
 }
 
-/// The mode the user has declared, if any. Pass `set` to change it: "study", "work", "relax", or "" for none.
+/// The mode the user has declared, if any. Pass `set` to change it: "study", "work", "relax", "life", or "" for none.
 #[tauri::command]
 pub(crate) fn declared_mode(db: State<Db>, set: Option<String>) -> Result<Option<String>, String> {
     let conn = lock(&db.0);
@@ -177,6 +177,15 @@ const SITE_NAMES: &[(&str, &str)] = &[
     ("indeed.com", "Indeed"),
     ("joinhandshake.com", "Handshake"),
     ("glassdoor.com", "Glassdoor"),
+    ("leetcode.com", "LeetCode"),
+    ("neetcode.io", "NeetCode"),
+    ("ratemyprofessors.com", "Rate My Professors"),
+    ("meet.google.com", "Google Meet"),
+    ("zoom.us", "Zoom"),
+    ("webex.com", "Webex"),
+    ("doordash.com", "DoorDash"),
+    ("ubereats.com", "Uber Eats"),
+    ("ebay.com", "eBay"),
     ("netflix.com", "Netflix"),
     ("twitch.tv", "Twitch"),
     ("tiktok.com", "TikTok"),

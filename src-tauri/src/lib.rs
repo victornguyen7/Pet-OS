@@ -165,17 +165,18 @@ pub fn run() {
 
             // import the saved feeds at launch, then every half hour and as the Mac wakes (A-9). Just after a
             // wake, or a login, the network may not be back: a feed that cannot be reached then is tried
-            // again after 15 seconds, and only that second try can show an error
+            // again a few times, and only the last try can show an error
             let handle = app.handle().clone();
             let woken = wake::on_wake();
             std::thread::spawn(move || {
-                let mut waking = true;
+                let mut tried = 0;
                 while !fewer_parts {
-                    let again = feeds::sync(&handle, waking).unwrap_or_else(|e| {
+                    let again = feeds::sync(&handle, tried < feeds::SETTLED).unwrap_or_else(|e| {
                         eprintln!("feed sync failed: {e}");
                         false
                     });
-                    waking = wake::wait(&woken, Duration::from_secs(if again { 15 } else { 30 * 60 }));
+                    let (wait, next) = feeds::next_sync(again, tried);
+                    tried = if wake::wait(&woken, wait) { 0 } else { next };
                 }
             });
 
@@ -236,6 +237,7 @@ pub fn run() {
             tasks::set_task_done,
             tasks::delete_task,
             tasks::merge_task,
+            tasks::open_task,
             tasks::list_courses,
             tasks::set_course,
             feeds::feeds,
@@ -301,6 +303,7 @@ pub fn run() {
 mod tests {
     use super::*;
     use rusqlite::Connection;
+    use std::collections::BTreeMap;
     use serde_json::{json, Value};
     use db::{init_db, setting, streak_input};
     use fetcher::{run, web, Request};
@@ -538,11 +541,13 @@ mod tests {
 
         // only one declaration is in force at a time, and a mode that does not exist is refused
         declare(&conn, Some("relax")).unwrap();
+        declare(&conn, Some("life")).unwrap();
+        assert_eq!(declared(&conn).unwrap().as_deref(), Some("life"));
         declare(&conn, Some("study")).unwrap();
         assert!(declare(&conn, Some("nap")).is_err());
         assert_eq!(declared(&conn).unwrap().as_deref(), Some("study"));
         let input = mode_input(&conn, None).unwrap();
-        assert_eq!((input["apps"][1]["bundle_id"].clone(), input["declarations"].as_array().unwrap().len()), (Value::Null, 2));
+        assert_eq!((input["apps"][1]["bundle_id"].clone(), input["declarations"].as_array().unwrap().len()), (Value::Null, 3));
         // R-2: any local day can be asked for. One with nothing noted, or a string that is no day, is empty
         let that_day: String = conn.query_row("SELECT date(?1, 'unixepoch', 'localtime')", [t], |r| r.get(0)).unwrap();
         assert_eq!(mode_input(&conn, Some(&that_day)).unwrap()["pages"].as_array().unwrap().len(), 1);
@@ -649,7 +654,7 @@ mod tests {
         let feed = |v: Value| serde_json::from_value::<Vec<FeedItem>>(v).unwrap();
         let hw = |title: &str, due_at: &str| {
             json!({ "kind": "task", "source": "canvas", "uid": "event-assignment-1", "title": title,
-                    "course": "MATHEMTC 102", "due_at": due_at, "due_date": null })
+                    "course": "MATHEMTC 102", "due_at": due_at, "due_date": null, "url": format!("https://canvas.example.com/{}", title.len()) })
         };
         let all_day = |uid: &str, due: &str| {
             json!({ "kind": "task", "source": "canvas", "uid": uid, "title": uid, "course": null, "due_at": null, "due_date": due })
@@ -665,6 +670,14 @@ mod tests {
         sync_feed(&conn, "canvas", &first, "2026-10-04T12:30:00Z").unwrap();
         let count = |table: &str| conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap();
         assert_eq!((count("task"), count("task_source_link"), count("calendar_event")), (3, 3, 1));
+        // its page is kept, and follows the feed; a task without one, or with an address that is not https, has nothing to open
+        assert_eq!(task_page(&conn, 1).unwrap(), "https://canvas.example.com/10");
+        assert!(task_page(&conn, 2).is_err() && task_page(&conn, 99).is_err());
+        assert_eq!(tasks(&conn).unwrap().iter().map(|t| (t.id, t.page)).collect::<BTreeMap<_, _>>(), BTreeMap::from([(1, true), (2, false), (3, false)]));
+        for url in ["file:///etc/passwd", "https://user:pw@canvas.example.com/1"] {
+            conn.execute("UPDATE task SET url = ?1 WHERE id = 2", [url]).unwrap();
+            assert!(task_page(&conn, 2).is_err());
+        }
 
         // checked off here, then edited at the source; "quiz" and "old" leave the feed
         set_done(&conn, 1, true).unwrap();
@@ -674,6 +687,7 @@ mod tests {
             .query_row("SELECT title, due_at, status FROM task WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .unwrap();
         assert_eq!(row, ("Homework 1 (revised)".into(), "2026-10-16T20:00:00Z".into(), "done".into()));
+        assert_eq!(task_page(&conn, 1).unwrap(), "https://canvas.example.com/20");
         let removed = |uid: &str| {
             conn.query_row("SELECT removed_at FROM task_source_link WHERE source_uid = ?1", [uid], |r| r.get::<_, Option<String>>(0))
                 .unwrap()

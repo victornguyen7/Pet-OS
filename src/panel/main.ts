@@ -20,6 +20,7 @@ type Task = {
   done: boolean;
   source: Source | null; // where it was imported from
   removed: boolean; // imported, and no longer in its source's feed
+  page: boolean; // it has a page to open at its source
   same_as: { id: number; title: string; source: Source } | null; // a typed task's likely imported copy
   soon: boolean; // the time left until it is due is under twice the work left
   ask_submitted: boolean; // imported and past due: the feed can't say whether it was handed in
@@ -138,6 +139,12 @@ async function loadTasks() {
             await loadTasks();
           });
         extras.push(yes);
+      }
+      if (t.page) {
+        const open = el("button", "Open", "open");
+        open.setAttribute("aria-label", `Open the page of ${t.title}`);
+        open.onclick = () => run(() => invoke("open_task", { id: t.id }));
+        extras.push(open);
       }
       const same = t.same_as;
       if (same) {
@@ -389,7 +396,7 @@ run(loadMode);
 
 // PR-2: apps and sites the pet could not place (label_day in rules/labels.rs), and the answers it keeps
 type Rule = { key: string; name: string; mode: string };
-const MODES = ["study", "work", "relax", "private"];
+const MODES = ["study", "work", "relax", "life", "private"];
 function showLearned(rules: Rule[]) {
   $("learned").replaceChildren(
     ...rules.map((r) => {
@@ -470,7 +477,7 @@ function timeRows(list: string, rows: [name: string, seconds: number, className?
 
 // Mirrors label_day() in src-tauri/src/rules/labels.rs, after name_sites() in src-tauri/src/modes.rs
 type ModeDay = { totals: Record<string, number>; usage: { name: string; seconds: number }[] };
-const MODE_ORDER = ["study", "work", "relax", "private", "unknown"];
+const MODE_ORDER = ["study", "work", "relax", "life", "private", "unknown"];
 const modeName = (mode: string) => mode[0].toUpperCase() + mode.slice(1);
 // R-2: the day the recap shows, "YYYY-MM-DD"; null is today
 let recapDay: string | null = null;

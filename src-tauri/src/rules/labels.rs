@@ -1,4 +1,4 @@
-//! Labels (spec "Activity modes"): every stretch of time is Study, Work, Relax or Private.
+//! Labels (spec "Activity modes"): every stretch of time is Study, Work, Relax, Life or Private.
 //!
 //! Signals, strongest first: a Private app (the gate already took its name), the user's declaration,
 //! a learned rule, the category of the app or site, then context (an old focus block was running).
@@ -19,10 +19,12 @@ pub(crate) enum Mode {
     Study,
     Work,
     Relax,
+    Life, // errands: neutral, so no streak time and never drift (the keeper in drift.rs)
     Private,
 }
 
-/// Where a label came from (the spec's label source). `Music` is a music app or site, which has no mode.
+/// Where a label came from (the spec's label source). `Music` is a music app or site, which has no mode, and
+/// `Tempting` a site in TEMPTING, which has none either.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Source {
@@ -32,6 +34,7 @@ pub(crate) enum Source {
     Context,
     Smoothed,
     Music,
+    Tempting,
 }
 
 /// The user's answers, by `Thing::key`.
@@ -58,19 +61,33 @@ impl Thing {
     }
 }
 
-// shortcut: a short fixed list, by bundle ID or site in lower case (a site also covers its subdomains).
+// shortcut: a short fixed list, by bundle ID or site in lower case (a site also covers its subdomains), as
+// docs/labeling.md decides. Only general sites: one person's school, home or bank never goes in here.
+// A change here needs a step in db.rs that drops the saved totals of the days it touches.
 // Anything else is unknown until the user is asked ("ask once and remember"). YouTube is left out on
 // purpose: a lecture and a vlog share the site.
 const STUDY: &[&str] = &[
     "edu", "instructure.com", "gradescope.com", "piazza.com", "khanacademy.org", "coursera.org",
-    "edx.org", "quizlet.com", "overleaf.com", "wolframalpha.com", "net.ankiweb.dtop",
+    "edx.org", "quizlet.com", "overleaf.com", "wolframalpha.com", "net.ankiweb.dtop", "ratemyprofessors.com",
 ];
-const WORK: &[&str] = &["linkedin.com", "indeed.com", "joinhandshake.com", "glassdoor.com"];
+const WORK: &[&str] = &["indeed.com", "joinhandshake.com", "glassdoor.com", "leetcode.com", "neetcode.io", "devpost.com"];
 const RELAX: &[&str] = &[
     "netflix.com", "twitch.tv", "tiktok.com", "instagram.com", "facebook.com", "x.com",
-    "twitter.com", "reddit.com", "hulu.com", "disneyplus.com", "primevideo.com",
+    "twitter.com", "hulu.com", "disneyplus.com", "primevideo.com", "ebay.com", "etsy.com",
     "com.valvesoftware.steam", "com.apple.tv", "com.epicgames.launcher",
 ];
+pub(crate) const LIFE: &[&str] = &[
+    "linkedin.com", "meet.google.com", "zoom.us", "webex.com", // meetings are Life
+    "booking.com", "expedia.com", "kayak.com", "airbnb.com", "instacart.com", "doordash.com", "ubereats.com", "grubhub.com",
+];
+// The page decides here, not the site: unknown until the classifier (step 3b), and never asked about, because
+// one answer for the whole site would silence the classifier. MIXED in training/pick_visits.py, with TEMPTING.
+const MIXED: &[&str] = &[
+    "claude.ai", "chatgpt.com", "gemini.google.com", "www.google.com", "docs.google.com", "calendar.google.com", "github.com",
+];
+// Mixed too, but mostly a feed. Until a page on it is known to be something else it is drift, and a long stay
+// keeps no label: it must be no way around the keeper, and no Study time after Study.
+const TEMPTING: &[&str] = &["reddit.com"];
 // Background audio: a music app or site never changes the mode. In front it has no label of its own,
 // so it takes the label around it, and it is never asked about.
 const MUSIC: &[&str] = &[
@@ -87,6 +104,8 @@ const BROWSERS: &[&str] = &[
 enum Category {
     Is(Mode),
     Music,
+    Mixed,
+    Tempting,
 }
 
 fn category(thing: &Thing) -> Option<Category> {
@@ -97,8 +116,14 @@ fn category(thing: &Thing) -> Option<Category> {
             Some(Category::Is(Mode::Work))
         } else if RELAX.contains(&key) {
             Some(Category::Is(Mode::Relax))
+        } else if LIFE.contains(&key) {
+            Some(Category::Is(Mode::Life))
         } else if MUSIC.contains(&key) {
             Some(Category::Music)
+        } else if MIXED.contains(&key) {
+            Some(Category::Mixed)
+        } else if TEMPTING.contains(&key) {
+            Some(Category::Tempting)
         } else {
             None
         }
@@ -131,8 +156,9 @@ pub(crate) fn classify(thing: &Thing, declared: Option<Mode>, rules: &Rules, in_
     match category(thing) {
         Some(Category::Is(mode)) => (Some(mode), Some(Source::Rule)),
         Some(Category::Music) => (None, Some(Source::Music)),
-        None if in_session => (Some(Mode::Study), Some(Source::Context)),
-        None => (None, None),
+        Some(Category::Tempting) => (None, Some(Source::Tempting)),
+        Some(Category::Mixed) | None if in_session => (Some(Mode::Study), Some(Source::Context)),
+        Some(Category::Mixed) | None => (None, None),
     }
 }
 
@@ -176,6 +202,9 @@ impl Labeled {
     /// Declared and Private time is never relabeled.
     fn fixed(&self) -> bool {
         self.source == Some(Source::Declared) || self.mode == Some(Mode::Private)
+    }
+    fn tempting(&self) -> bool {
+        self.source == Some(Source::Tempting)
     }
 }
 
@@ -229,7 +258,7 @@ fn merge(spans: Vec<Labeled>) -> Vec<Labeled> {
     let mut out: Vec<Labeled> = Vec::new();
     for s in spans {
         match out.last_mut() {
-            Some(last) if last.mode == s.mode && last.fixed() == s.fixed() && s.start - last.end <= GAP_SECS => {
+            Some(last) if last.mode == s.mode && last.fixed() == s.fixed() && last.tempting() == s.tempting() && s.start - last.end <= GAP_SECS => {
                 last.end = s.end;
                 for name in s.what {
                     if !last.what.contains(&name) {
@@ -243,26 +272,40 @@ fn merge(spans: Vec<Labeled>) -> Vec<Labeled> {
     out
 }
 
-/// A stretch under 3 minutes, or one with no label, takes the label it interrupts.
+/// A stretch under 3 minutes, or one with no label, takes the label it interrupts. TEMPTING sites count as
+/// Relax here, so turns between the two are one stretch. Only what a long stay on one is called differs:
+/// unknown, also to what follows it.
 fn smooth(spans: Vec<Labeled>) -> Vec<Labeled> {
-    let (mut current, mut last_end) = (None, None);
+    // `current` is Some(None) after a TEMPTING site, and None when there is nothing to carry on
+    let (mut current, mut last_end): (Option<Option<Mode>>, _) = (None, None);
     let mut out = Vec::new();
-    for mut s in merge(spans) {
-        if last_end.is_some_and(|end| s.start - end > GAP_SECS) {
+    let relaxing = |s: &Labeled| !s.fixed() && (s.tempting() || s.mode == Some(Mode::Relax));
+    for run in merge(spans).chunk_by(|a, b| relaxing(a) && relaxing(b) && b.start - a.end <= GAP_SECS) {
+        let (start, end) = (run[0].start, run[run.len() - 1].end);
+        if last_end.is_some_and(|last| start - last > GAP_SECS) {
             current = None; // a break or a closed lid: nothing carries across it
         }
-        let short = s.mode.is_none() || s.end - s.start < SMOOTH_SECS;
-        if s.fixed() {
-            if s.source == Some(Source::Declared) {
-                current = s.mode; // a glance at a Private app leaves the label as it was
+        last_end = Some(end);
+        let detour = if end - start < SMOOTH_SECS { current } else { None };
+        for s in run {
+            let mut s = s.clone();
+            let unknown = s.mode.is_none() && !s.tempting();
+            if s.fixed() {
+                if s.source == Some(Source::Declared) {
+                    current = Some(s.mode); // a glance at a Private app leaves the label as it was
+                }
+            } else if let Some(mode) = if unknown { current } else { detour } {
+                if s.mode != mode {
+                    (s.mode, s.source) = (mode, Some(Source::Smoothed));
+                }
+            } else if !unknown {
+                if s.tempting() && run.len() > 1 && s.end - s.start < SMOOTH_SECS {
+                    (s.mode, s.source) = (Some(Mode::Relax), Some(Source::Smoothed)); // a short look between Relax sites
+                }
+                current = Some(s.mode);
             }
-        } else if short && current.is_some() && s.mode != current {
-            (s.mode, s.source) = (current, Some(Source::Smoothed));
-        } else {
-            current = s.mode;
+            out.push(s);
         }
-        last_end = Some(s.end);
-        out.push(s);
     }
     merge(out)
 }
@@ -350,8 +393,8 @@ mod tests {
         let (canvas, steam, unknown) = (page(0, 1, "canvas.school.edu").thing, app(0, 1, "Steam", STEAM).thing, app(0, 1, "Preview", Some("com.apple.Preview")).thing);
         assert_eq!(classify(&canvas, None, &none, false), (Some(Study), Some(Source::Rule)));
         assert_eq!(classify(&steam, None, &none, false), (Some(Relax), Some(Source::Rule)));
-        assert_eq!(classify(&page(0, 1, "www.LinkedIn.com").thing, None, &none, false), (Some(Work), Some(Source::Rule)));
-        assert_eq!(classify(&page(0, 1, "notreddit.com").thing, None, &none, false), (None, None)); // a whole name, not its ending
+        assert_eq!(classify(&page(0, 1, "www.LinkedIn.com").thing, None, &none, false), (Some(Life), Some(Source::Rule)));
+        assert_eq!(classify(&page(0, 1, "notlinkedin.com").thing, None, &none, false), (None, None)); // a whole name, not its ending
         assert_eq!(classify(&unknown, None, &none, false), (None, None));
         // context only fills in what nothing else knows
         assert_eq!(classify(&unknown, None, &none, true), (Some(Study), Some(Source::Context)));
@@ -368,7 +411,7 @@ mod tests {
     #[test]
     fn the_lists_are_in_lower_case() {
         // a key is lowercased before it is looked up, so an entry with a capital would never match
-        for key in [STUDY, WORK, RELAX, MUSIC, BROWSERS].concat() {
+        for key in [STUDY, WORK, RELAX, LIFE, MIXED, TEMPTING, MUSIC, BROWSERS].concat() {
             assert_eq!(key, key.to_lowercase());
         }
     }
@@ -392,9 +435,101 @@ mod tests {
     }
 
     #[test]
+    fn life_is_a_mode_of_its_own() {
+        // a glance at LinkedIn is still study; a longer errand is Life, and a declared one is never relabeled
+        let out = label_day(&DayInput {
+            pages: vec![page(0, 10, "a.edu"), page(10, 12, "www.linkedin.com"), page(12, 20, "a.edu"), page(20, 30, "us02web.zoom.us"), page(30, 50, "a.edu")],
+            declarations: vec![Interval { start: 40 * MIN, end: 42 * MIN, mode: Some(Mode::Life) }],
+            ..Default::default()
+        });
+        assert_eq!(labels(&out), json!([[0, 20, "study", "rule"], [20, 30, "life", "rule"], [30, 40, "study", "rule"], [40, 42, "life", "declared"], [42, 50, "study", "rule"]]));
+        assert_eq!(out["totals"], json!({ "study": 38 * MIN, "life": 12 * MIN }));
+        // the longest name wins: a meeting on a site whose neighbors are mixed
+        assert_eq!(classify(&page(0, 1, "meet.google.com").thing, None, &Rules::new(), false).0, Some(Mode::Life));
+    }
+
+    #[test]
+    fn mixed_sites_are_unknown_and_never_asked_about() {
+        let none = Rules::new();
+        for site in ["www.google.com", "claude.ai", "gist.github.com"] {
+            let thing = page(0, 1, site).thing;
+            assert_eq!(classify(&thing, None, &none, false), (None, None), "{site}");
+            // the user's word still counts
+            assert_eq!(classify(&thing, Some(Mode::Work), &none, false).0, Some(Mode::Work));
+            assert_eq!(classify(&thing, None, &Rules::from([(site.into(), Mode::Study)]), false), (Some(Mode::Study), Some(Source::Learned)));
+        }
+        let out = label_day(&day(vec![], vec![page(0, 10, "docs.google.com"), page(10, 20, "www.reddit.com"), page(20, 30, "news.example.com")]));
+        assert_eq!(out["totals"], json!({ "unknown": 30 * MIN }));
+        assert_eq!((out["unknown"].as_array().unwrap().len(), &out["unknown"][0]["key"]), (1, &json!("news.example.com")));
+    }
+
+    #[test]
+    fn a_long_stay_on_reddit_is_no_study_time() {
+        // like any unknown site, Docs takes the label it follows. Reddit does not, also right after something unknown
+        let out = label_day(&day(vec![], vec![page(0, 10, "a.edu"), page(10, 20, "docs.google.com"), page(20, 50, "www.reddit.com"), page(50, 60, "a.edu")]));
+        assert_eq!(labels(&out), json!([[0, 20, "study", "rule"], [20, 50, null, "tempting"], [50, 60, "study", "rule"]]));
+        // the user's answer decides
+        let rules = Rules::from([("www.reddit.com".into(), Mode::Study)]);
+        assert_eq!(classify(&page(0, 1, "www.reddit.com").thing, None, &rules, false), (Some(Mode::Study), Some(Source::Learned)));
+    }
+
+    #[test]
     fn two_short_stretches_of_one_mode_add_up() {
-        let out = label_day(&day(vec![], vec![page(0, 10, "a.edu"), page(10, 12, "reddit.com"), page(12, 14, "netflix.com")]));
+        let out = label_day(&day(vec![], vec![page(0, 10, "a.edu"), page(10, 12, "tiktok.com"), page(12, 14, "netflix.com")]));
         assert_eq!(labels(&out), json!([[0, 10, "study", "rule"], [10, 14, "relax", "rule"]]));
+    }
+
+    #[test]
+    fn reddit_and_relax_in_turns_add_up() {
+        let out = label_day(&day(vec![], vec![page(0, 10, "a.edu"), page(10, 12, "reddit.com"), page(12, 14, "netflix.com")]));
+        assert_eq!(labels(&out), json!([[0, 10, "study", "rule"], [10, 14, "relax", "smoothed"]]));
+        // 20 minutes in 2-minute turns, whichever comes first
+        for first in [0, 1] {
+            let turns = (0..10).map(|i| page(10 + 2 * i, 12 + 2 * i, ["reddit.com", "tiktok.com"][(i as usize + first) % 2]));
+            let out = label_day(&day(vec![], [page(0, 10, "a.edu")].into_iter().chain(turns).collect()));
+            assert_eq!(out["totals"], json!({ "study": 10 * MIN, "relax": 20 * MIN }));
+        }
+        // under 3 minutes together is a detour; a long stay stays unknown, and a glance at Canvas in it starts no Study
+        let out = label_day(&day(vec![], vec![
+            page(0, 10, "a.edu"), page(10, 11, "reddit.com"), page(11, 12, "tiktok.com"), page(12, 20, "a.edu"),
+            page(20, 22, "tiktok.com"), page(22, 30, "reddit.com"), page(30, 31, "a.edu"), page(31, 33, "reddit.com"), page(33, 40, "a.edu"),
+        ]));
+        assert_eq!(out["totals"], json!({ "study": 27 * MIN, "relax": 2 * MIN, "unknown": 11 * MIN }));
+    }
+
+    #[test]
+    fn reddit_earns_what_any_relax_site_earns() {
+        // made-up days: with TikTok in Reddit's place, the time in Study, Work and Life is the same
+        let sites = ["reddit.com", "tiktok.com", "a.edu", "indeed.com", "zoom.us", "docs.google.com", "open.spotify.com"];
+        let mut seed: u64 = 1;
+        let mut random = |below: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) % below) as i64
+        };
+        for _ in 0..2000 {
+            let (mut at, mut input) = (0, DayInput::default());
+            for _ in 0..25 {
+                at += [0, 0, 0, 10, 60][random(5) as usize];
+                let end = at + [20, 90, 170, 400][random(4) as usize];
+                let (thing, pick) = (page(0, 1, sites[random(7) as usize]).thing, random(12));
+                match pick {
+                    0 => input.apps.push(Span { start: at, end, thing: app(0, 1, "Private", None).thing }),
+                    _ => input.pages.push(Span { start: at, end, thing }),
+                }
+                if pick == 1 {
+                    input.declarations.push(Interval { start: at, end, mode: Some([Mode::Study, Mode::Relax][random(2) as usize]) });
+                }
+                at = end;
+            }
+            let reddit = label_day(&input)["totals"].clone();
+            for page in input.pages.iter_mut().filter(|p| p.thing.domain.as_deref() == Some("reddit.com")) {
+                page.thing.domain = Some("tiktok.com".into());
+            }
+            let tiktok = label_day(&input)["totals"].clone();
+            for mode in ["study", "work", "life"] {
+                assert_eq!(reddit[mode], tiktok[mode], "{mode}: {input:?}");
+            }
+        }
     }
 
     #[test]

@@ -36,4 +36,6 @@ In the app, Life is meant to be neutral: no streak credit and no nudge.
 | Google Calendar | Planning my week is life. A meeting is life. Opening it for one class is study, for one application is work |
 | Campus pages | By purpose: courses and requirements are study, campus jobs are work, housing is life |
 
+The app's own lists in `src-tauri/src/rules/labels.rs` follow these rules, for general sites only.
+
 There is no "mixed" label. Mixed describes a site, not a visit. Mixed sites are listed in `MIXED` in `training/pick_visits.py` and, for private ones, in `data/sites.json`, and there the model decides instead of the site rule.

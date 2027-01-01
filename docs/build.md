@@ -24,8 +24,8 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | 2a | Menu bar icon, no Dock icon, Quit and Cmd+Q; issues 7 to 11 | Done, tested by other agents; hand checks wait for the user |
 | 2b | Login item, restart after a crash, one copy, off switch | Done, tested by a second agent; install waits for 2c and issues 17 and 19 |
 | 2c | Wake, stored look-away, parts recover alone; issues 17 to 19 | Done, tested by a second agent; install and hand checks wait for the user |
-| 3.1 | Life mode, new site lists, tables for cards, task addresses; issue 23 | Paused before any code was written; start here |
-| 3.2 | Tauri update, the notch strip and the drift pet | Not started |
+| 3.1 | Life mode, new site lists, tables for cards, task addresses; issues 22 to 26 | Done, tested by a second agent, fixes retested by a third |
+| 3.2 | Tauri update, the notch strip and the drift pet | In progress |
 | 3.3 | The cards | Not started |
 | 3.4 | The black app window | Not started |
 | 3b | Classifier and fixes | Not started |
@@ -92,6 +92,7 @@ Do not open the app inside `release/`: macOS would start it from there from then
 - **Calendar.** For Google sign-in, give the daily app its own copy of the client file, which only you can read, then choose "Sign in with Google" in Settings. It needs no restart.
   `install -m 600 ~/PetAgent/google_client.json ~/Library/"Application Support"/com.hiennguyen.petagent/google_client.json`
   Then turn Wi-Fi off and choose "Sync now": Settings shows the error. Turn it on and sync again: the error is gone.
+- **A task's page (from step 3.1 on).** With Canvas connected, choose "Open" beside a task: the assignment itself opens in the browser, not a calendar page.
 - **Chrome pages.** Load `extension/` as described under "Commands". It asks about each site again.
 - **A night.** Close the lid in the evening with windows open. In the morning yesterday and today show nothing for the night, and Settings shows a sync from about a minute after you opened the lid. Up to 5 minutes too much would be issue #21.
 - **Idle.** After 6 minutes without touching the Mac, and no sound in Chrome, the slime is an outline with closed eyes.
@@ -182,3 +183,32 @@ The names must end in `petagent`: `com.hiennguyen.pet` is Study Pet. In Keychain
   - **Seen in it:** five wakes at once gave two syncs, one after the other. Wakes and "Sync now" during a hanging download waited their turn. A process that hangs or crashes ran exactly twice, an error answer once. Quit during a hang took under a second. Look-away held over a forced kill, ended on time, and noted nothing, also after a wake. The tenth quick start ended with code 0, and the next one counted from 1.
   - **Not checked:** a real sleep and login, the messages and the icon by eye, real keys, the Chrome link and a page during look-away (only read in the code), signing, and a release build.
 - **Dec 31, 2026 · lead:** paused at the user's request. Steps 0 to 2c are done, tested and pushed. Step 3.1 had only been read up on, so the code is exactly the tested step 2c. Next: build 3.1, test it with another agent, then 3.2. The app in `release/` waits for the user to install it and do the hand checks.
+- **Jan 1, 2027 · lead:** step 3 continues with 3.1. The user installed the step 2c app in Applications; signature checked. It had not been opened yet.
+- **Jan 1, 2027 · builder, step 3.1:** Life as a mode, the lists of `labeling.md`, database step 5, a task's page with "Open", and #23 (waiting for a test). No new crate.
+  - **Life and the keeper:** a run waits during Life, and "I'm running errands" stops the nudges but leaves the keeper as it was. Details in `spec.md`.
+  - **Lists:** Life has LinkedIn, Meet, Zoom and Webex pages, and a few travel, grocery and meal sites. New in Work: LeetCode, NeetCode, Devpost. In Study: Rate My Professors. In Relax: eBay, Etsy. Left out: Amazon (also groceries and work tools), and the Zoom and Webex apps, which are asked about.
+  - **Mixed sites:** unknown, and no longer asked about. As with any unknown site, their time takes the label it follows. Reddit would have become an hour of Study after Study, without a nudge, so it stays drift and long stays count as nothing.
+  - **Recount:** step 5 drops the saved total of each day with a page on a site that changed lists. The mixed sites that had no label before are not among them: their days come out the same.
+  - **Checks:** `cargo test`: 92 passed, 0 failed, 2 skipped; 8 are new. `npm run build` passes. A copy of the dev app ran 30 seconds without an error on a made-up version 4 file: version 5, a copy beside it, the LinkedIn day counted again, the other day kept. Its files were deleted.
+  - **Not checked:** the window by eye, a click on "Open", a real Canvas feed, a real slow network, and a release build.
+- **Jan 1, 2027 · tester, step 3.1:** works as described, with one medium problem: #24 (Reddit and another Relax site in turns count as Study; fix it before the user installs step 3). New and low: #25, #26, #27. #22 and #23 are closed.
+  - **Checks:** `cargo test`: 92 passed, 0 failed, 2 skipped. `npm run build` passes. No private data or secret in the diff. `labeling.md` got one sentence and no new meaning.
+  - **How:** a copy of the code with the last commit's rules and database code beside the new ones, and made-up files. The copy also ran 40 seconds with `--resident` and its own home folder. All of it was deleted.
+  - **Database step 5:** version 3, version 4 and new files end with the same schema. Every row and id stayed, except the day totals meant to go. Foreign keys are on, and the result is the same with them off. Two made-up failures inside the step left version 4 and every row. The copy is whole, and a second start wrote nothing. 200,000 pages took 0.8 seconds.
+  - **Recount:** about 1,200 made-up days in each of 5 time zones, also over midnight: no day whose study or work time changed kept its old total. About half of the dropped days come out the same. A day is dropped only if it still has such a page, so none is lost for want of records, but a page deleted earlier cannot come back. Days before `auto_since` are not counted again, and nothing reads their totals. A recount can also raise a day, not only lower it.
+  - **Old rules against new:** 120,000 made-up days without changed sites, with mixed sites, or with the user's own answers: same stretches and totals. 750,000 keeper samples: the same, also for Reddit. In 2,000 more runs Life was like time that is not there.
+  - **Mixed sites after Study:** two hours of Docs or ChatGPT after ten minutes of study were 130 minutes of Study in the old code too. New: after three minutes or more of Life they are Life, where LinkedIn used to make them Work. Nobody is asked about these sites any more, so until 3b only "Right now I'm..." can correct them.
+  - **Not checked:** the window by eye, a click on "Open", a real Canvas feed, a real slow network, the recount inside the running app (the run ended before its first minute), and a release build.
+- **Jan 1, 2027 · fixer, step 3.1:** #24, #25 and #26 are fixed and wait for a test.
+  - **#24:** Relax and Reddit next to each other are one stretch for the 3-minute rule. Ten minutes of study, then 20 of Reddit and TikTok in turns: 10 of Study, 20 of Relax. A long stay on Reddit alone is still unknown. Anything else between two short visits (Life, music, Private, an unknown site, a gap) parts them, as it always did for TikTok.
+  - **#25, #26:** the limits are in `https` in `ics.rs`, used for reading and opening. The plugin's `open_url`, which "Open" and the Google sign-in call from Rust, asks for no permission (read in its source, 2.7.0).
+  - **Recount:** step 5 is unchanged and still covers every day that changes. Reddit itself no longer changes a day's Study or Work time.
+  - **Checks:** `cargo test`: 94 passed, 0 failed, 2 skipped; 2 are new. `npm run build` passes. Made-up days, 150,000 of each kind: without Reddit the same result as before the fix, and as the last commit where no list changed; with Reddit the same Study and Work time as the last commit (before the fix, about 1 day in 5 differed); and every day with a changed time has a page that step 5 looks for.
+  - **Not checked:** a click on "Open", the Google sign-in, and the running app.
+- **Jan 1, 2027 · tester, fixes of step 3.1:** #24, #25 and #26 work and are closed. New: #28 (low, older than 3.1). Nothing found that stops a commit of step 3.1.
+  - **Checks:** `cargo test`: 94 passed, 0 failed, 2 skipped. `npm run build` passes. No private data or secret in the diff; there are no new files.
+  - **Against the last commit's rules,** with own made-up days: 300,000 without Reddit or a moved site, and 300,000 without Reddit on the new lists, gave the same stretches and totals. 400,000 with Reddit gave the same Study and Work time, never more or less. For the days on the new lists, the last commit's `merge` and `smooth` were used with the new lists and Reddit as Relax.
+  - **A glance at Canvas after long Reddit:** it costs no Study time against the last commit. Against the code before the fix it does, as after any Relax site (#28).
+  - **Recount:** in 5 time zones and the Mac's own, about 6,000 made-up days, also over midnight: about 1,200 changed, and none kept its old total. On 200 made-up days the running day and the saved total agreed.
+  - **The app:** a copy with its own identity, home folder, made-up version 3 file and a stand-in for the Keychain ran twice for about 40 seconds. It reached version 5, counted a LinkedIn day again, and no call from a window failed.
+  - **Not checked:** a click on "Open", the Google sign-in, dragging the pet, the bubble, the windows by eye, and a release build.

@@ -12,6 +12,7 @@
   --study: #2a78d6;
   --work: #eb6834;
   --relax: #1baf7a;
+  --life: #b794e8; /* design.md; the same in the dark */
   /* the heatmap's shades, light to dark; checked as an ordinal ramp against --surface */
   --heat-1: #86b6ef;
   --heat-2: #5598e7;
@@ -332,6 +333,14 @@ summary h2 {
   color: #c2452d;
 }
 
+#tasks li > .open {
+  font-size: 13px;
+}
+
+#tasks li > .open:hover {
+  color: var(--pond);
+}
+
 #tasks .done label {
   color: var(--muted);
   text-decoration: line-through;
@@ -396,6 +405,10 @@ summary h2 {
 
 .mode-relax {
   --mode: var(--relax);
+}
+
+.mode-life {
+  --mode: var(--life);
 }
 
 /* not kinds of work: Private and unknown time stay grey */

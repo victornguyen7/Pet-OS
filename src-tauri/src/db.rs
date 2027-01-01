@@ -18,6 +18,10 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 // ponytail: plain SQLite. Spec PR-4 wants encryption at rest: swap rusqlite's
 // "bundled" feature for "bundled-sqlcipher" + a keychain key before Phase 4 stores captured text.
 pub(crate) fn init_db(conn: &Connection) -> rusqlite::Result<()> {
+    init_to(conn, &STEPS)
+}
+
+fn init_to(conn: &Connection, steps: &[&str]) -> rusqlite::Result<()> {
     // session is from the focus-block timer, which is gone: it is read only for days before `auto_since`
     // (streak_input) and old tasks' time (tasks.rs)
     conn.execute_batch(
@@ -102,7 +106,7 @@ pub(crate) fn init_db(conn: &Connection) -> rusqlite::Result<()> {
         -- the first day recorded time counts toward the streak; earlier days keep their focus blocks
         INSERT OR IGNORE INTO setting (key, value) VALUES ('auto_since', date('now', 'localtime'));",
     )?;
-    for (done, step) in STEPS.iter().enumerate().skip(version(conn)? as usize) {
+    for (done, step) in steps.iter().enumerate().skip(version(conn)? as usize) {
         let tx = conn.unchecked_transaction()?; // undone when dropped, if the step fails
         tx.execute_batch(step)?;
         tx.pragma_update(None, "user_version", done as i64 + 1)?;
@@ -112,13 +116,50 @@ pub(crate) fn init_db(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 /// What turns each version of the database into the next. Add to the end; never change one that has shipped.
-const STEPS: [&str; 4] = [
+const STEPS: [&str; 5] = [
     "ALTER TABLE session ADD COLUMN label TEXT",
     "ALTER TABLE session ADD COLUMN task_id INTEGER REFERENCES task(id) ON DELETE SET NULL",
     // set when the user deletes an imported task: the row stays, so the next sync cannot bring it back
     "ALTER TABLE task ADD COLUMN hidden_at TEXT",
     // from the focus-block timer, which is gone
     "DROP TABLE IF EXISTS preset",
+    // Life as a mode (SQLite cannot edit a CHECK, so both tables are made again), a task's page, the cards, and
+    // the built-in lists that follow docs/labeling.md: a finished day with a site whose label changed with them
+    // is counted again
+    "CREATE TABLE new_declaration (
+        id INTEGER PRIMARY KEY,
+        started_at TEXT NOT NULL, -- UTC timestamp
+        ended_at TEXT,            -- NULL while it is in force
+        mode TEXT NOT NULL CHECK (mode IN ('study', 'work', 'relax', 'life'))
+    );
+    INSERT INTO new_declaration (id, started_at, ended_at, mode) SELECT id, started_at, ended_at, mode FROM mode_declaration;
+    DROP TABLE mode_declaration;
+    ALTER TABLE new_declaration RENAME TO mode_declaration;
+    CREATE TABLE new_rule (
+        key TEXT PRIMARY KEY,     -- a site, or an app's bundle ID (its name if it has none), in lower case
+        name TEXT NOT NULL,       -- as shown to the user
+        mode TEXT CHECK (mode IN ('study', 'work', 'relax', 'life', 'private')), -- NULL: asked, not answered yet
+        asked_at TEXT             -- when the pet brought it up; NULL if the user answered unasked
+    );
+    INSERT INTO new_rule (key, name, mode, asked_at) SELECT key, name, mode, asked_at FROM app_rule ORDER BY rowid;
+    DROP TABLE app_rule;
+    ALTER TABLE new_rule RENAME TO app_rule;
+    ALTER TABLE task ADD COLUMN url TEXT; -- its page at the source, always https
+    CREATE TABLE card (
+        id INTEGER PRIMARY KEY,
+        key TEXT NOT NULL UNIQUE,   -- 'due:42:2026-12-31': one card per reason
+        kind TEXT NOT NULL CHECK (kind IN ('tasks', 'due', 'submitted', 'page')),
+        about TEXT,                 -- a task's id, or the page's activity_span id
+        show_at TEXT NOT NULL,      -- moved by \"Remind me later\"
+        answer TEXT,                -- NULL while it waits
+        closed_at TEXT              -- answered, or its reason is gone
+    );
+    WITH changed (site) AS (VALUES
+        ('linkedin.com'), ('reddit.com'), ('meet.google.com'), ('zoom.us'), ('webex.com'), ('booking.com'), ('expedia.com'),
+        ('kayak.com'), ('airbnb.com'), ('instacart.com'), ('doordash.com'), ('ubereats.com'), ('grubhub.com'), ('leetcode.com'),
+        ('neetcode.io'), ('devpost.com'), ('ratemyprofessors.com'), ('ebay.com'), ('etsy.com'))
+    DELETE FROM day_total WHERE day IN (
+        SELECT date(started_at, 'localtime') FROM activity_span JOIN changed ON '.' || domain LIKE '%.' || site)",
 ];
 
 fn version(conn: &Connection) -> rusqlite::Result<i64> {
@@ -262,6 +303,70 @@ mod tests {
         conn.query_row("SELECT count(*) FROM sqlite_schema WHERE name = 'preset'", [], |r| r.get::<_, i64>(0)).unwrap() > 0
     }
 
+    /// Each table as it was made, without its line breaks.
+    fn schema(conn: &Connection) -> Vec<String> {
+        conn.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name").unwrap()
+            .query_map([], |r| r.get::<_, String>(0)).unwrap()
+            .map(|sql| sql.unwrap().split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect()
+    }
+
+    #[test]
+    fn a_version_4_file_learns_life_and_recounts_only_the_days_the_new_lists_change() {
+        let dir = std::env::temp_dir().join(format!("pet-agent-life-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("pet.db");
+        // as Pet Agent made it before this step
+        let old = Connection::open(&file).unwrap();
+        init_to(&old, &STEPS[..4]).unwrap();
+        old.execute_batch(
+            "UPDATE setting SET value = '2026-10-01' WHERE key = 'auto_since';
+             INSERT INTO mode_declaration VALUES (3, '2026-11-01T10:00:00Z', '2026-11-01T11:00:00Z', 'relax'), (8, '2026-11-02T10:00:00Z', NULL, 'work');
+             INSERT INTO app_rule VALUES ('example.com', 'Example', NULL, '2026-11-01T10:00:00Z'), ('com.apple.preview', 'Preview', 'study', NULL);
+             INSERT INTO task (title) VALUES ('Lab 1');",
+        ).unwrap();
+        assert!(old.execute("UPDATE app_rule SET mode = 'life'", []).is_err());
+        // one day per site: first those whose label changed, then those it did not change for
+        let changed: Vec<&str> = crate::rules::labels::LIFE.iter().copied()
+            .chain(["www.linkedin.com", "WWW.Reddit.com", "us02web.zoom.us", "leetcode.com", "neetcode.io", "devpost.com", "www.ratemyprofessors.com", "www.ebay.com", "etsy.com"])
+            .collect();
+        let same = ["canvas.school.edu", "www.google.com", "github.com", "netflix.com", "notlinkedin.com", "linkedin.com.example.com"];
+        let day = |i: usize| (chrono::NaiveDate::from_ymd_opt(2026, 10, 2).unwrap() + chrono::Days::new(i as u64)).to_string();
+        for (i, site) in changed.iter().chain(&same).enumerate() {
+            old.execute(
+                "INSERT INTO activity_span (started_at, ended_at, domain, url, title)
+                 SELECT strftime('%Y-%m-%dT%H:%M:%SZ', noon), strftime('%Y-%m-%dT%H:%M:%SZ', noon, '+30 minutes'), ?2, '', ''
+                 FROM (SELECT datetime(?1 || ' 12:00:00', 'utc') AS noon)",
+                (day(i), site),
+            ).unwrap();
+            old.execute("INSERT INTO day_total VALUES (?1, 60, 1800)", [day(i)]).unwrap();
+        }
+        let keep = |rows: Vec<String>| rows.into_iter().filter(|r| !r.starts_with("day_total") && !r.starts_with("task [")).collect::<Vec<_>>();
+        let before = keep(rows(&old));
+        drop(old);
+
+        let conn = open(&file).unwrap();
+        assert!(version(&conn).unwrap() == 5 && dir.join("pet.db.v4").exists());
+        assert_eq!(keep(rows(&conn)), before);
+        let fresh = Connection::open_in_memory().unwrap();
+        init_db(&fresh).unwrap();
+        assert_eq!(schema(&conn), schema(&fresh));
+        conn.execute("UPDATE app_rule SET mode = 'life'", []).unwrap();
+        conn.execute("UPDATE mode_declaration SET mode = 'life'", []).unwrap();
+        assert!(conn.execute("UPDATE app_rule SET mode = 'nap'", []).is_err() && conn.execute("UPDATE mode_declaration SET mode = 'private'", []).is_err());
+        let card = "INSERT INTO card (key, kind, show_at) VALUES ('due:1:2026-12-31', 'due', '2026-12-31T20:00:00Z')";
+        assert!(conn.execute(card, []).is_ok() && conn.execute(card, []).is_err()); // one card per reason
+        // the days that changed wait to be counted again, and LinkedIn's half hour is no longer Work
+        assert_eq!(days_to_total(&conn).unwrap(), (0..changed.len()).map(day).collect::<Vec<_>>());
+        let kept: i64 = conn.query_row("SELECT count(*) FROM day_total", [], |r| r.get(0)).unwrap();
+        assert_eq!(kept as usize, same.len());
+        let input = crate::modes::mode_input(&conn, Some(&day(0))).unwrap();
+        assert_eq!(crate::rules::labels::label_day(&serde_json::from_value(input).unwrap())["totals"], json!({ "life": 1800 }));
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_version_3_file_is_copied_then_upgraded_with_every_row_kept() {
         let dir = std::env::temp_dir().join(format!("pet-agent-upgrade-test-{}", std::process::id()));
@@ -276,15 +381,20 @@ mod tests {
 
         std::fs::write(&copy, "left half written").unwrap(); // replaced by a whole one
         let conn = open(&file).unwrap();
-        assert_eq!((rows(&conn), has_preset(&conn), version(&conn).unwrap()), (before.clone(), false, 4));
+        // every row as it was; a task has one more column
+        let after: Vec<String> = before.iter().map(|r| if r.starts_with("task [") { r.replace(']', ", Null]") } else { r.clone() }).collect();
+        assert_eq!((rows(&conn), has_preset(&conn), version(&conn).unwrap()), (after.clone(), false, 5));
+        let fresh = Connection::open_in_memory().unwrap();
+        init_db(&fresh).unwrap();
+        assert_eq!(schema(&conn), schema(&fresh));
         let kept = Connection::open(&copy).unwrap();
         assert_eq!((rows(&kept), has_preset(&kept), version(&kept).unwrap()), (before.clone(), true, 3));
         drop((conn, kept));
 
         // up to date: opened again with no new copy, and the same for a new file
         std::fs::remove_file(&copy).unwrap();
-        assert_eq!(rows(&open(&file).unwrap()), before);
-        assert_eq!(version(&open(&dir.join("new.db")).unwrap()).unwrap(), 4);
+        assert_eq!(rows(&open(&file).unwrap()), after);
+        assert_eq!(version(&open(&dir.join("new.db")).unwrap()).unwrap(), 5);
         let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name()).collect();
         names.sort();
         assert_eq!(names, ["new.db", "pet.db"]);

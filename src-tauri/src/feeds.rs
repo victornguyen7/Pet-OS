@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,7 @@ use crate::keychain::{keychain_delete, keychain_get, keychain_set};
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(crate) enum FeedItem {
-    Task { uid: String, title: String, course: Option<String>, due_at: Option<String>, due_date: Option<String> },
+    Task { uid: String, title: String, course: Option<String>, due_at: Option<String>, due_date: Option<String>, url: Option<String> },
     Event { uid: String, title: String, start_at: String, end_at: String, all_day: bool },
 }
 
@@ -30,7 +31,7 @@ pub(crate) fn sync_feed(conn: &Connection, source: &str, items: &[FeedItem], now
     tx.execute("DELETE FROM calendar_event WHERE source = ?1", [source])?;
     for item in items {
         match item {
-            FeedItem::Task { uid, title, course, due_at, due_date } => {
+            FeedItem::Task { uid, title, course, due_at, due_date, url } => {
                 let linked: Option<i64> = tx
                     .query_row(
                         "SELECT task_id FROM task_source_link WHERE source = ?1 AND source_uid = ?2",
@@ -41,8 +42,8 @@ pub(crate) fn sync_feed(conn: &Connection, source: &str, items: &[FeedItem], now
                 match linked {
                     Some(id) => {
                         tx.execute(
-                            "UPDATE task SET title = ?2, course = ?3, due_at = ?4, due_date = ?5 WHERE id = ?1",
-                            (id, title, course, due_at, due_date),
+                            "UPDATE task SET title = ?2, course = ?3, due_at = ?4, due_date = ?5, url = ?6 WHERE id = ?1",
+                            (id, title, course, due_at, due_date, url),
                         )?;
                         tx.execute(
                             "UPDATE task_source_link SET last_seen_at = ?3, removed_at = NULL
@@ -60,8 +61,8 @@ pub(crate) fn sync_feed(conn: &Connection, source: &str, items: &[FeedItem], now
                             continue;
                         }
                         tx.execute(
-                            "INSERT INTO task (title, course, due_at, due_date) VALUES (?1, ?2, ?3, ?4)",
-                            (title, course, due_at, due_date),
+                            "INSERT INTO task (title, course, due_at, due_date, url) VALUES (?1, ?2, ?3, ?4, ?5)",
+                            (title, course, due_at, due_date, url),
                         )?;
                         tx.execute(
                             "INSERT INTO task_source_link (task_id, source, source_uid, last_seen_at)
@@ -280,6 +281,20 @@ fn too_early(reply: &Value, waking: bool, started: i64, slept_at: i64) -> bool {
     unreachable(reply) && (waking || slept_at >= started)
 }
 
+/// Seconds between the tries while the network is not back after a wake or a start.
+const TRY_AGAIN_SECS: [u64; 3] = [15, 30, 60];
+pub(crate) const SETTLED: usize = TRY_AGAIN_SECS.len();
+
+/// After a sync: how long until the next one, and how many of TRY_AGAIN_SECS are used up by then. Only a sync
+/// with all of them used up (SETTLED) can show that the network is missing. `again` is what `sync` returned.
+pub(crate) fn next_sync(again: bool, tried: usize) -> (Duration, usize) {
+    if !again {
+        return (Duration::from_secs(30 * 60), SETTLED);
+    }
+    let tried = tried % SETTLED; // the Mac slept during a later sync: as after any wake
+    (Duration::from_secs(TRY_AGAIN_SECS[tried]), tried + 1)
+}
+
 pub(crate) fn sync_feeds(app: &AppHandle) -> Result<(), String> {
     sync(app, false).map(drop)
 }
@@ -427,6 +442,20 @@ pub(crate) fn list_events(db: State<Db>) -> Result<Vec<Value>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slow_network_gets_three_more_tries_before_the_error() {
+        let secs = |again, tried| {
+            let (wait, tried) = next_sync(again, tried);
+            (wait.as_secs(), tried)
+        };
+        assert_eq!([secs(true, 0), secs(true, 1), secs(true, 2)], [(15, 1), (30, 2), (60, SETTLED)]);
+        // it worked, or the error was shown: every half hour, and then an error shows at once
+        for tried in 0..=SETTLED {
+            assert_eq!(secs(false, tried), (1800, SETTLED));
+        }
+        assert_eq!(secs(true, SETTLED), (15, 1)); // the Mac slept during a later sync
+    }
 
     #[test]
     fn a_network_that_is_not_back_yet_is_no_feed_error() {

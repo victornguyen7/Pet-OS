@@ -12,6 +12,7 @@ use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, Offset, TimeDelta, TimeZ
 use regex::Regex;
 use rrule::{RRule, RRuleSet, Unvalidated};
 use serde_json::Value;
+use tauri::Url;
 
 use crate::feeds::FeedItem;
 
@@ -402,6 +403,32 @@ fn split_course(title: &str) -> (String, Option<String>) {
     }
 }
 
+/// An address the app may open: https, with no user name or password in it, and not over 2000 characters,
+/// neither as given nor as stored (an "é" is stored as "%C3%A9").
+pub(crate) fn https(url: &str) -> Option<Url> {
+    let url = Some(url.trim()).filter(|url| url.len() <= 2000)?;
+    let url = Url::parse(url).ok()?;
+    (url.scheme() == "https" && url.username().is_empty() && url.password().is_none() && url.as_str().len() <= 2000).then_some(url)
+}
+
+/// The page of a Canvas assignment. The feed gives a calendar page,
+/// ".../calendar?include_contexts=course_1&...#assignment_2": with both numbers, the assignment's own page is
+/// known. Otherwise the feed's address is kept.
+fn assignment_page(url: &str) -> Option<String> {
+    let mut url = https(url)?;
+    let number = |text: &str, before: &str| {
+        text.strip_prefix(before).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).map(str::to_string)
+    };
+    let course = url.query_pairs().find(|(key, _)| key == "include_contexts").and_then(|(_, value)| number(&value, "course_"));
+    let assignment = url.fragment().and_then(|fragment| number(fragment, "assignment_"));
+    if let (Some(course), Some(assignment)) = (course, assignment) {
+        url.set_path(&format!("/courses/{course}/assignments/{assignment}"));
+        url.set_query(None);
+        url.set_fragment(None);
+    }
+    Some(url.into())
+}
+
 /// The feed's tasks and events, or None if `ics` is not a calendar (an empty list would flag every
 /// upcoming task as removed).
 ///
@@ -422,7 +449,8 @@ pub(crate) fn parse_feed(ics: &str, source: &str, from: DateTime<Utc>, to: DateT
             let (title, course) = split_course(&event.title);
             let (due, day) = (event.start.text(), event.start.date);
             let (due_at, due_date) = if day { (None, Some(due)) } else { (Some(due), None) };
-            items.push(FeedItem::Task { uid: event.uid, title, course, due_at, due_date });
+            let url = c.get("URL").and_then(|p| assignment_page(&p.value));
+            items.push(FeedItem::Task { uid: event.uid, title, course, due_at, due_date, url });
         } else {
             let i = *place.entry(event.uid.clone()).or_insert(series.len());
             if i == series.len() {
@@ -510,8 +538,8 @@ pub(crate) mod tests {
     fn parse(ics: &str, source: &str) -> Vec<FeedItem> {
         parse_feed(ics, source, day("2026-10-05"), day("2026-10-12")).unwrap()
     }
-    fn task(uid: &str, title: &str, course: Option<&str>, due_at: Option<&str>, due_date: Option<&str>) -> FeedItem {
-        FeedItem::Task { uid: uid.into(), title: title.into(), course: course.map(Into::into), due_at: due_at.map(Into::into), due_date: due_date.map(Into::into) }
+    fn task(uid: &str, title: &str, course: Option<&str>, due_at: Option<&str>, due_date: Option<&str>, url: Option<&str>) -> FeedItem {
+        FeedItem::Task { uid: uid.into(), title: title.into(), course: course.map(Into::into), due_at: due_at.map(Into::into), due_date: due_date.map(Into::into), url: url.map(Into::into) }
     }
     fn event(uid: &str, title: &str, start_at: &str, end_at: &str, all_day: bool) -> FeedItem {
         FeedItem::Event { uid: format!("{uid}@{start_at}"), title: title.into(), start_at: start_at.into(), end_at: end_at.into(), all_day }
@@ -529,8 +557,8 @@ pub(crate) mod tests {
     fn canvas_assignments_whatever_their_date() {
         // the fixture's items are all in September, before the window
         let expected = [
-            task("event-assignment-100001", "Exit ticket 9/8", Some("MATHEMTC 101"), None, Some("2026-09-08")),
-            task("event-assignment-100002", "Homework 1", Some("MATHEMTC 102"), Some("2026-09-11T20:00:00Z"), None),
+            task("event-assignment-100001", "Exit ticket 9/8", Some("MATHEMTC 101"), None, Some("2026-09-08"), Some("https://school.instructure.com/courses/1/assignments/100001")),
+            task("event-assignment-100002", "Homework 1", Some("MATHEMTC 102"), Some("2026-09-11T20:00:00Z"), None, Some("https://school.instructure.com/courses/2/assignments/100002")),
         ];
         let items = parse(CANVAS, "canvas");
         assert_eq!((items.len(), &items[..2]), (3, &expected[..]));
@@ -543,7 +571,34 @@ pub(crate) mod tests {
         assert_eq!(september[3..], [event("event-calendar-event-200001", "Office hours", "2026-09-15T14:00:00Z", "2026-09-15T15:15:00Z", false)]);
         // no course
         let feed = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:event-assignment-1\nDTSTART;VALUE=DATE;VALUE=DATE:20260908\nSUMMARY:Read chapter 2\nEND:VEVENT\nEND:VCALENDAR";
-        assert_eq!(parse(feed, "canvas"), [task("event-assignment-1", "Read chapter 2", None, None, Some("2026-09-08"))]);
+        assert_eq!(parse(feed, "canvas"), [task("event-assignment-1", "Read chapter 2", None, None, Some("2026-09-08"), None)]);
+    }
+
+    #[test]
+    fn an_assignment_has_a_page_if_its_address_is_https() {
+        let page = |url: &str| assignment_page(url);
+        let calendar = "https://canvas.example.com/calendar?include_contexts=course_12&month=09&year=2026#assignment_34";
+        assert_eq!(page(calendar).as_deref(), Some("https://canvas.example.com/courses/12/assignments/34"));
+        // a number is missing, or is no number: the feed's own address
+        for url in [
+            "https://canvas.example.com/calendar?include_contexts=course_12",
+            "https://canvas.example.com/calendar?month=09#assignment_34",
+            "https://canvas.example.com/calendar?include_contexts=user_12#assignment_34",
+            "https://canvas.example.com/calendar?include_contexts=course_1/../2#assignment_34",
+            "https://canvas.example.com/calendar?include_contexts=course_#assignment_",
+        ] {
+            assert_eq!(page(url).as_deref(), Some(url));
+        }
+        for url in [calendar.replace("https", "http").as_str(), "file:///etc/passwd", "javascript:alert(1)", "/calendar", ""] {
+            assert_eq!(page(url), None, "{url}");
+        }
+        for name in ["user:pw@", "user@", ":pw@"] {
+            assert_eq!(page(&calendar.replace("canvas.", &format!("{name}canvas."))), None, "{name}");
+        }
+        // 2000 characters at most, also once "é" is written out
+        let long = |end: &str, length: usize| format!("{:a<length$}{end}", "https://canvas.example.com/");
+        assert_eq!(page(&long("", 2000)), Some(long("", 2000)));
+        assert!(page(&long("", 2001)).is_none() && page(&long("é", 1996)).is_none());
     }
 
     #[test]

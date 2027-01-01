@@ -127,11 +127,12 @@ The pet sits in the notch, beside the camera. Its states are Idle, Watching, Rel
 
 Every stretch of time is Study, Work, Relax, Life or Private, judged by the app or site in front.
 
-- **Life** is new. It covers errands such as banking, travel, housing and meals; `labeling.md` has the full rules. It is neutral: it earns no streak time, never counts as drift, and does not turn the focus keeper on or off.
+- **Life** is new. It covers errands such as banking, travel, housing and meals; `labeling.md` has the full rules. It is neutral: it earns no streak time, never counts as drift, and does not turn the focus keeper on or off. A run of Study or Work waits while Life is in front: it neither grows nor ends, and the break suggestion moves back by as much. Like anything that is not drift, Life ends "Relax in a row". While the user says "I'm running errands", nothing is drift. An errand under 3 minutes keeps the label around it, as any detour does.
 
 - **Signals, strongest first:** the user's declaration ("Right now I'm..."), a fix for that page (L-1), a learned answer, the built-in category list, then the classifier on mixed sites and sites without a rule (B-2). The Private gate comes before all of them.
-- **Built-in lists follow `labeling.md`.** Where Study Pet's lists differ, the new rule wins: LinkedIn is Life, not Work. Mixed sites skip the built-in list and go to the classifier; without a model file they are "unknown". The author's own sites, such as a campus housing page, are never in the code: they come with the private model file.
-- **Smoothing:** a label changes only after about 3 minutes.
+- **Built-in lists follow `labeling.md`.** Where Study Pet's lists differ, the new rule wins: LinkedIn is Life, not Work. Mixed sites skip the built-in list and go to the classifier; without a model file they are "unknown", and the pet does not ask about the whole site. The author's own sites, such as a campus housing page, are never in the code: they come with the private model file.
+- **Smoothing:** a label changes only after about 3 minutes. Unknown time takes the label it follows.
+- **Reddit** is mixed, but mostly a feed. So that it is no way around the keeper, every page of it is drift and a stay of 3 minutes or more is "unknown", never Study or Work, until an answer, a fix or the classifier says what the page is. For the 3 minutes it counts as a Relax site: Reddit and TikTok in short turns are one stretch, never Study or Work.
 - **Unknown apps and sites:** asked about once, after 3 minutes in front that day; the answer is remembered. Until then their time is "unknown". The pet asks only when the classifier is unsure. On a mixed site the card asks about that page, not the whole site, and the answer is kept as a fix (L-1). Until it is answered, the time stays "unknown".
 - **Declarations** end at midnight or when changed.
 - **Music apps and sites** never change the mode. Left in front for over 60 s while the keeper is on, they count as drift. The pet wears headphones while any sound plays.
@@ -160,7 +161,7 @@ The classifier is a finished file and does not change while the app runs. The ap
 
 - **On** by itself after 5 minutes of Study or Work.
 - **Off** after 15 minutes of Relax in a row, after 5 minutes away, or when the user says they are relaxing.
-- **Drift** is a Relax app or site, YouTube's home page, feeds or Shorts, or a music app past its 60 s.
+- **Drift** is a Relax app or site, YouTube's home page, feeds or Shorts, Reddit (see "Activity modes"), or a music app past its 60 s.
 
 | Step | After | What the pet does |
 | --- | --- | --- |
@@ -189,7 +190,7 @@ After a crash the keeper starts from off and needs 5 minutes of Study or Work ag
 - **Sources, read-only:** Canvas by calendar feed; Google Calendar by sign-in, secret address or an uploaded .ics file.
 - **Sync:** at launch, every half hour, on "Sync now", and on wake (A-9). A re-sync never undoes a checked task. Items gone from the source are flagged, not removed.
 - **Merging:** the pet suggests merging a typed task with its imported copy; the user confirms.
-- **A task's page:** a Canvas feed gives a calendar address, not the assignment. When the course and assignment numbers are both in the feed, the app builds the assignment's own address from them; otherwise it keeps the feed's address. Only `https` addresses are opened.
+- **A task's page:** a Canvas feed gives a calendar address, not the assignment. When the course and assignment numbers are both in the feed, the app builds the assignment's own address from them; otherwise it keeps the feed's address. Only `https` addresses are kept and opened, without a user name or password in them and up to 2,000 characters long.
 - **Courses** can be hidden.
 - **Reminders** compare the time left with the estimate, once a day per task, and wait while the keeper is on.
 - **"Did you submit it?"** is asked once after a Canvas task's due time.
@@ -328,7 +329,7 @@ Pet Agent starts as a copy of Study Pet's code in `~/PetAgent`, with its own ide
 **Moving the history:** on the user's request, Pet Agent copies Study Pet's `pet.db` once, with both apps closed. It only reads the original. After that the two histories are separate.
 
 - **Kept from Pet Agent:** the page fixes made so far, because retraining learns from them. Its other test data is replaced.
-- **Old days and the new rules:** only days with a site whose built-in label changed, such as LinkedIn, are counted again. All other days keep their saved totals. This can lower an old day's study and work time.
+- **Old days and the new rules:** only days with a site whose built-in label changed, such as LinkedIn, are counted again. All other days keep their saved totals. An old day's study and work time can go down or up.
 - **Not carried over:** saved feed entries, because their secrets are in Study Pet's Keychain entries. Connect the feeds once more.
 
 **Python** is needed only to train the classifier, never to run the app.

@@ -21,9 +21,10 @@ fn feed(url: Option<&str>) -> bool {
     youtube && (matches!(url.path(), "" | "/") || url.path().starts_with("/shorts") || url.path().starts_with("/feed"))
 }
 
-/// Unknown and Private things are not drift.
+/// Life, unknown and Private things are not drift, except a mixed site that is mostly a feed (TEMPTING in labels.rs).
 fn is_drift(front: &Thing, url: Option<&str>, rules: &Rules) -> bool {
-    classify(front, None, rules, false).0 == Some(Mode::Relax) || feed(url)
+    let (mode, source) = classify(front, None, rules, false);
+    mode == Some(Mode::Relax) || source == Some(Source::Tempting) || feed(url)
 }
 
 /// A music app or site in front: fine for a minute, drift after that.
@@ -97,6 +98,7 @@ impl Watch {
 ///
 /// On after ON_AFTER of Study or Work. Off after a break: OFF_AFTER of Relax in a row, AWAY_SECS
 /// with no sample, or the user saying they are relaxing. A break is suggested once per run.
+/// Life neither adds to a run nor ends it: the run waits. Like anything that is not drift, it ends Relax "in a row".
 #[derive(Default)]
 pub(crate) struct Keeper {
     drift: Drift,
@@ -133,8 +135,8 @@ impl Keeper {
         } else if matches!(s.mode, Some(Mode::Study | Mode::Work)) && !s.drifting && !s.music && gap <= GAP_SECS {
             self.earned += gap;
         }
-        if gap > GAP_SECS {
-            self.on_since = self.on_since.map(|since| since + gap); // a nap does not bring the break suggestion closer
+        if gap > GAP_SECS || s.mode == Some(Mode::Life) {
+            self.on_since = self.on_since.map(|since| since + gap); // a nap or an errand does not bring the break suggestion closer
         }
         if self.on_since.is_none() && self.earned >= ON_AFTER {
             self.on_since = Some(now);
@@ -154,11 +156,16 @@ impl Keeper {
 
     /// Called with every sample: what is in front at `now` (epoch seconds), and its address if it is a page.
     pub(crate) fn watch(&mut self, now: i64, front: &Thing, url: Option<&str>, declared: Option<Mode>, rules: &Rules, break_after_min: i64) -> Watch {
+        // the user says it is an errand: nothing is drift, and a ladder that had begun ends without a "welcome back"
+        let errand = declared == Some(Mode::Life);
+        if errand {
+            self.drift = Drift::default();
+        }
         let sample = Sample {
             mode: classify(front, declared, rules, false).0,
-            drifting: is_drift(front, url, rules),
+            drifting: !errand && is_drift(front, url, rules),
             what: front.name(),
-            music: is_music(front, rules),
+            music: !errand && is_music(front, rules),
             relax_declared: declared == Some(Mode::Relax),
             break_after_min,
         };
@@ -190,6 +197,9 @@ mod tests {
         assert!(!is_drift(&page("canvas.school.edu"), None, &none));
         // unknown and Private things are left alone
         assert!(!is_drift(&preview, None, &none) && !is_drift(&app("Private", None), None, &none));
+        // Life never is; of the mixed sites only Reddit is, whatever page of it
+        assert!(!is_drift(&page("www.linkedin.com"), None, &none) && !is_drift(&page("www.google.com"), None, &none));
+        assert!(is_drift(&page("old.reddit.com"), Some("https://old.reddit.com/r/learnprogramming/comments/1"), &none));
         // the user's own answer decides, both ways
         assert!(!is_drift(&page("reddit.com"), None, &Rules::from([("reddit.com".into(), Mode::Study)])));
         assert!(is_drift(&preview, None, &Rules::from([("com.apple.preview".into(), Mode::Relax)])));
@@ -322,6 +332,41 @@ mod tests {
         let mut keeper = on_keeper();
         samples(&mut keeper, 305, 300, &RELAX);
         assert!(!keeper.update(1000, STUDY).drift.returned);
+    }
+
+    #[test]
+    fn life_neither_earns_nor_ends_a_run() {
+        const LIFE: Sample = Sample { mode: Some(Mode::Life), ..STUDY };
+        assert!(!samples(&mut Keeper::default(), 0, 3600, &LIFE)[&3600].on);
+        // 200 s of study, ten minutes of errands, 100 s more: on, as if the errands were not there
+        let mut keeper = Keeper::default();
+        samples(&mut keeper, 0, 200, &STUDY);
+        samples(&mut keeper, 205, 595, &LIFE);
+        let states = samples(&mut keeper, 805, 95, &STUDY);
+        assert_eq!((states[&895].on, states[&900].on), (false, true));
+        // half an hour of it leaves the keeper on, and the break suggestion comes that much later
+        let mut keeper = on_keeper();
+        assert!(samples(&mut keeper, 305, 1795, &LIFE).values().all(|s| s.on && s.step() == 0 && !s.take_break));
+        let breaks: Vec<i64> = samples(&mut keeper, 2105, 3600, &STUDY).into_iter().filter(|(_, s)| s.take_break).map(|(t, _)| t).collect();
+        assert_eq!(breaks, [3000 + 1800]);
+        // Relax "in a row" is counted from nothing after it
+        let mut keeper = on_keeper();
+        samples(&mut keeper, 305, 800, &RELAX);
+        keeper.update(1110, LIFE);
+        assert!(samples(&mut keeper, 1115, 895, &RELAX)[&2010].on);
+    }
+
+    #[test]
+    fn life_declared_stops_the_nudges_only() {
+        let (reddit, spotify, none) = (page("www.reddit.com"), app("Spotify", Some("com.spotify.client")), Rules::new());
+        let mut keeper = on_keeper();
+        let drifting = (305..=605).step_by(5).map(|t| keeper.watch(t, &reddit, None, None, &none, 50)).last().unwrap();
+        assert_eq!(drifting.step(), 3);
+        for t in (610..2000).step_by(5) {
+            let front = if t < 1000 { &reddit } else { &spotify };
+            let state = keeper.watch(t, front, None, Some(Mode::Life), &none, 50);
+            assert_eq!((state.on, state.drift, state.mode), (true, DriftState::default(), Some(Mode::Life)), "{t}");
+        }
     }
 
     #[test]

@@ -67,7 +67,7 @@ type DriftState = {
   what: string | null;
   returned: boolean;
   on: boolean; // the keeper is on: study or work has added up (Keeper in rules/drift.rs)
-  mode: "study" | "work" | "relax" | "private" | null;
+  mode: "study" | "work" | "relax" | "life" | "private" | null;
   audio: boolean;
 };
 let drift: DriftState = { step: 0, seconds: 0, what: null, returned: false, on: false, mode: null, audio: false };

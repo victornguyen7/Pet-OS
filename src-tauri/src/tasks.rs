@@ -38,6 +38,7 @@ pub(crate) struct Task {
     pub(crate) source: Option<String>, // where it was imported from, such as "canvas"
     pub(crate) removed: bool,          // imported, and no longer in its source's feed
     pub(crate) spent_min: f64,         // focus time in sessions tied to it (S-2)
+    pub(crate) page: bool,             // it has a page at its source (open_task)
     pub(crate) same_as: Option<SameAs>, // on a typed task: the imported task that looks like the same piece of work
     pub(crate) left_min: Option<f64>,  // minutes until it is due; a task due on a day is due at the end of that day
     pub(crate) work_min: f64,          // the work still to do, as far as the estimate and the time spent can tell
@@ -144,7 +145,8 @@ pub(crate) fn tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
                     coalesce((SELECT sum((julianday(ended_at) - julianday(started_at)) * 1440) FROM session WHERE task_id = task.id), 0.0),
                     (julianday(coalesce(due_at, datetime(due_date, '+1 day', 'utc'))) - julianday('now')) * 1440,
                     coalesce(date(reminded_at, 'localtime') = date('now', 'localtime'), 0),
-                    coalesce(julianday(reminded_at) >= julianday(coalesce(due_at, datetime(due_date, '+1 day', 'utc'))), 0)
+                    coalesce(julianday(reminded_at) >= julianday(coalesce(due_at, datetime(due_date, '+1 day', 'utc'))), 0),
+                    url IS NOT NULL
              FROM task
              WHERE hidden_at IS NULL AND (status = 'todo' OR date(done_at, 'localtime') = date('now', 'localtime'))
                AND NOT (EXISTS (SELECT 1 FROM task_source_link WHERE task_id = task.id) AND coalesce(course, '') IN (
@@ -168,6 +170,7 @@ pub(crate) fn tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
                 source,
                 removed: r.get(7)?,
                 spent_min,
+                page: r.get(12)?,
                 same_as: None,
                 left_min,
                 work_min,
@@ -288,6 +291,19 @@ pub(crate) fn delete_task(db: State<Db>, id: i64) -> Result<(), String> {
 #[tauri::command]
 pub(crate) fn merge_task(db: State<Db>, typed: i64, imported: i64) -> Result<(), String> {
     merge_tasks(&lock(&db.0), typed, imported).map_err(|_| "those two tasks can't be merged".to_string())
+}
+
+/// The page to open for a task. The address came from a feed, so it is checked again.
+pub(crate) fn task_page(conn: &Connection, id: i64) -> Result<String, String> {
+    let url: Option<String> = conn.query_row("SELECT url FROM task WHERE id = ?1", [id], |r| r.get(0)).map_err(|e| e.to_string())?;
+    url.and_then(|url| crate::ics::https(&url)).map(Into::into).ok_or("this task has no page to open".into())
+}
+
+/// Opens a task's page in the browser.
+#[tauri::command(async)]
+pub(crate) fn open_task(db: State<Db>, id: i64) -> Result<(), String> {
+    let url = task_page(&lock(&db.0), id)?;
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|_| "the page could not be opened".into())
 }
 
 #[tauri::command]

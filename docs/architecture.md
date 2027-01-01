@@ -133,7 +133,7 @@ sequenceDiagram
 | Sync | At launch, every 30 min, on wake, on "Sync now" | Runs the fetcher once per source |
 | Chrome link | On each message | One thread per connected Chrome profile |
 
-- **Wake (A-9):** macOS's "did wake" notification pokes the sync and minute threads through a channel. They wait on that channel, with a time limit, instead of sleeping. A feed that cannot be reached right after a wake or a start keeps its last status and is tried once more after 15 seconds; only then is the error shown.
+- **Wake (A-9):** macOS's "did wake" notification pokes the sync and minute threads through a channel. They wait on that channel, with a time limit, instead of sleeping. A feed that cannot be reached right after a wake or a start keeps its last status and is tried again after 15, 30 and 60 seconds; only the last try shows the error.
 - **Time asleep:** samples more than 15 seconds apart are never joined, and none is taken in the 15 seconds after "will sleep". So a sleep is never inside a span, however short it was.
 - **Look-away (A-10):** its end time is in `setting` (`away_until`) and is read before the monitor and the Chrome link start. It is never more than 15 minutes ahead, also if the clock was set back.
 - **One lock on the database,** held for one statement or transaction at a time.
@@ -146,6 +146,7 @@ Windows call **commands**; the core sends **events**. Study Pet's commands stay,
 | New command | For |
 | --- | --- |
 | `place_notch(width, height)` | Sizes the panel to the black shape, returns the real notch size |
+| `open_task(id)` | Opens a task's page, if it is `https` (built in step 3.1) |
 | `card_state`, `answer_card(id, answer)`, `shrink_card(id)`, `show_cards` | Cards |
 | `open_app` | A click on the resting notch |
 | `fix_page(span, mode)`, `fixes(delete)` | Learning (L-1, L-2) |
@@ -186,7 +187,7 @@ The gate comes before storage, so a Private name is never written and then remov
 2. What the user declared
 3. A fix for this page (L-1)
 4. A learned answer for the site or app
-5. The built-in list, unless the site is mixed
+5. The built-in list, unless the site is mixed (`MIXED`, and `TEMPTING` for Reddit, which stays drift until something above or below knows the page)
 6. The classifier, when at least 60% sure
 7. Unknown
 
@@ -290,6 +291,8 @@ CREATE TABLE mode_fix (
     UNIQUE (domain, title)      -- the newest fix wins
 );
 ```
+
+A change to the built-in lists needs its own numbered step, which removes the `day_total` rows of the days it touches; step 5 does this for the lists of step 3.1.
 
 A fix or a new app rule empties `day_total`, so finished days are counted again. Study Pet already does this for rules.
 
