@@ -16,6 +16,9 @@ mod keychain;
 
 mod windows;
 
+#[cfg(target_os = "macos")]
+mod launch;
+
 #[cfg(unix)]
 mod browser;
 
@@ -41,13 +44,41 @@ pub fn fetch() {
     fetcher::main()
 }
 
+/// The user opened the app: macOS gets to run it, if it is to stay on, and this copy only asks that one to
+/// show its window (launch.rs).
+pub fn open() {
+    #[cfg(target_os = "macos")]
+    launch::launcher(&context().config().identifier);
+    run()
+}
+
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let resident = std::env::args().any(|arg| arg == launch::RESIDENT);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        // A-7: first, so a second copy ends here, before it opens anything
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if launch::asks_for_window(&args) {
+                let handle = app.clone();
+                // in turn on the main thread: this copy may only just be starting, with no window yet
+                let _ = app.run_on_main_thread(move || drop(windows::open_panel(&handle)));
+            }
+        }))
+        // macOS started it, maybe after a crash: it must not take the keyboard; see also the activation policy
+        .activate_ignoring_other_apps(!resident);
+    #[allow(unused_mut)]
+    let mut app = builder
         .plugin(tauri_plugin_opener::init())
         .manage(Syncing::default())
-        .setup(|app| {
-            // no Dock icon: the pet and the menu bar icon are the way in
+        .setup(move |app| {
+            // the windows are made by now; see the end of this function
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             // dev builds keep pet.db in the project root, where it is easy to inspect;
@@ -62,9 +93,20 @@ pub fn run() {
             let conn = opened.unwrap_or_else(|e| {
                 eprintln!("could not open the database: {e}");
                 #[cfg(target_os = "macos")]
-                windows::alert("Pet Agent can't open your data", &db::open_failed_text(&*e, &file));
+                windows::message("Pet Agent can't open your data", &db::open_failed_text(&*e, &file), None);
                 std::process::exit(0) // any other code makes launchd start the app again, in a loop
             });
+            // A-11: after crashes in a row the parts below that the pet can do without stay off. A dev build is
+            // stopped and started all the time, so it counts only when started as launchd would
+            #[cfg(target_os = "macos")]
+            if (resident || !cfg!(debug_assertions)) && launch::keeps_crashing(&dir, chrono::Utc::now().timestamp()) {
+                eprintln!("started again and again: the Chrome link and the sync stay off");
+                launch::FEWER_PARTS.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            #[cfg(target_os = "macos")]
+            let fewer_parts = launch::FEWER_PARTS.load(std::sync::atomic::Ordering::Relaxed);
+            #[cfg(not(target_os = "macos"))]
+            let fewer_parts = false;
             // from here on an error is logged and the app carries on: ending now would make launchd start it
             // again, to fail the same way
             if let Err(e) = move_feed_urls_to_keychain(&conn, &app.config().identifier) {
@@ -73,13 +115,11 @@ pub fn run() {
             app.manage(Db(Mutex::new(conn)));
             // pages from the Chrome extension; the pet works without them
             #[cfg(unix)]
-            if let Err(e) = app
-                .path()
-                .home_dir()
-                .map_err(std::io::Error::other)
-                .and_then(|home| browser::start(app.handle().clone(), &dir, &home))
-            {
-                eprintln!("browser extension link failed: {e}");
+            if !fewer_parts {
+                let home = app.path().home_dir().map_err(std::io::Error::other);
+                if let Err(e) = home.and_then(|home| browser::start(app.handle().clone(), &dir, &home)) {
+                    eprintln!("browser extension link failed: {e}");
+                }
             }
             app.manage(DataDir(dir));
             #[cfg(target_os = "macos")]
@@ -118,7 +158,7 @@ pub fn run() {
             // ponytail: thread::sleep does not count time asleep, so after the lid opens the next sync
             // can be up to 30 minutes away. "Sync now" in Settings covers it; sync on wake if that hurts.
             let handle = app.handle().clone();
-            std::thread::spawn(move || loop {
+            std::thread::spawn(move || while !fewer_parts {
                 if let Err(e) = sync_feeds(&handle) {
                     eprintln!("feed sync failed: {e}");
                 }
@@ -197,11 +237,30 @@ pub fn run() {
             modes::keeper,
             monitor::audio_time,
             #[cfg(target_os = "macos")]
-            monitor::accessibility
+            monitor::accessibility,
+            #[cfg(target_os = "macos")]
+            launch::stay_on
         ])
-        .build(tauri::generate_context!())
-        .expect("error while running tauri application")
-        .run(|_, _| {});
+        .build(context())
+        .expect("error while running tauri application");
+    // no Dock icon: the pet and the menu bar icon are the way in. Set before the app runs, or it would flash.
+    // Each new web view brings its app to the front (wry), and macOS refuses that only to an app that is
+    // "prohibited". So one that macOS started is, until the windows are made: the keyboard stays where the user types
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(if resident { tauri::ActivationPolicy::Prohibited } else { tauri::ActivationPolicy::Accessory });
+    app.run(|_app, event| match event {
+        // a double-click while the app runs: macOS may only wake this copy instead of starting another (A-7)
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => drop(windows::open_panel(_app)),
+        // Quit, or the user logs out
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Exit => {
+            if let Some(dir) = _app.try_state::<DataDir>() {
+                launch::forget_starts(&dir.0);
+            }
+        }
+        _ => {}
+    });
 }
 
 #[cfg(test)]

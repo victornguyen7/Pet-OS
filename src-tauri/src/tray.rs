@@ -9,6 +9,7 @@ use tauri::{include_image, AppHandle, Manager, Wry};
 use crate::browser::{paused, toggle_away, GAP_SECS};
 use crate::db::{lock, Db};
 use crate::feeds::feeds_failing;
+use crate::launch::FEWER_PARTS;
 use crate::windows::{hide_panel, open_panel, toggle_pet};
 
 // ---- Menu bar icon (A-8), and Cmd+Q (A-6) ----
@@ -31,15 +32,18 @@ enum State {
     Idle,
     Away,
     NotSaving,
+    FewerParts,
     FeedsFailing,
 }
 
 /// What the icon shows. Looking away comes first: the user asked for it, and nothing is tried meanwhile.
-fn state(away: bool, failed: bool, feeds_failing: bool, since_noted: i64) -> State {
+fn state(away: bool, failed: bool, fewer_parts: bool, feeds_failing: bool, since_noted: i64) -> State {
     if away {
         State::Away
     } else if failed {
         State::NotSaving
+    } else if fewer_parts {
+        State::FewerParts
     } else if feeds_failing {
         State::FeedsFailing
     } else if since_noted > GAP_SECS {
@@ -56,6 +60,7 @@ impl State {
             State::Idle => "Idle: nothing is being noted",
             State::Away => "Looking away",
             State::NotSaving => "Trouble: your activity can't be saved",
+            State::FewerParts => "Trouble: it kept crashing, so Chrome and syncing are off. Quit and reopen to retry",
             State::FeedsFailing => "Trouble: a calendar is not syncing, see Settings",
         }
     }
@@ -66,7 +71,7 @@ impl State {
             State::Watching => include_image!("icons/tray/watching.png"),
             State::Idle => include_image!("icons/tray/idle.png"),
             State::Away => include_image!("icons/tray/away.png"),
-            State::NotSaving | State::FeedsFailing => include_image!("icons/tray/trouble.png"),
+            State::NotSaving | State::FewerParts | State::FeedsFailing => include_image!("icons/tray/trouble.png"),
         }
     }
 }
@@ -130,7 +135,7 @@ pub(crate) fn refresh(app: &AppHandle) {
     let now = chrono::Utc::now().timestamp();
     // settings that cannot be read stop the sync too
     let feeds = feeds_failing(&lock(&app.state::<Db>().0), now).unwrap_or(true);
-    let state = state(paused(now), FAILED.load(Relaxed), feeds, now - NOTED_AT.load(Relaxed));
+    let state = state(paused(now), FAILED.load(Relaxed), FEWER_PARTS.load(Relaxed), feeds, now - NOTED_AT.load(Relaxed));
     let handle = app.clone();
     // sent, not waited for: an open menu may hold the main thread up, and the monitor must go on
     let _ = app.run_on_main_thread(move || {
@@ -158,13 +163,14 @@ mod tests {
 
     #[test]
     fn the_icon_shows_the_state_that_matters_most() {
-        assert_eq!(state(false, false, false, 0), State::Watching);
-        assert_eq!(state(false, false, false, GAP_SECS), State::Watching); // a sample may be late
-        assert_eq!(state(false, false, false, GAP_SECS + 1), State::Idle);
-        // trouble is shown also while nobody is there, and a lost sample before a feed
-        assert_eq!(state(false, false, true, 9999), State::FeedsFailing);
-        assert_eq!(state(false, true, true, 9999), State::NotSaving);
+        assert_eq!(state(false, false, false, false, 0), State::Watching);
+        assert_eq!(state(false, false, false, false, GAP_SECS), State::Watching); // a sample may be late
+        assert_eq!(state(false, false, false, false, GAP_SECS + 1), State::Idle);
+        // trouble is shown also while nobody is there: a lost sample first, then parts left off, then a feed
+        assert_eq!(state(false, false, false, true, 9999), State::FeedsFailing);
+        assert_eq!(state(false, false, true, true, 9999), State::FewerParts);
+        assert_eq!(state(false, true, true, true, 9999), State::NotSaving);
         // looking away hides everything else
-        assert_eq!(state(true, true, true, 0), State::Away);
+        assert_eq!(state(true, true, true, true, 0), State::Away);
     }
 }

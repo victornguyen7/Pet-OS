@@ -48,3 +48,4 @@ tauri-plugin-global-shortcut = "2"
 core-foundation = "0.10"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSWorkspace", "NSRunningApplication"] }
+tauri-plugin-single-instance = "2"

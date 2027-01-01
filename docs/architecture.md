@@ -113,13 +113,14 @@ sequenceDiagram
     L->>L: exit
 ```
 
-- **The launcher waits before it loads the single-instance plugin.** The first copy to load that plugin becomes "the running one". A launcher that loaded it too early would take the resident's place, and the resident would exit.
+- **The launcher waits before it loads the single-instance plugin.** The first copy to load that plugin becomes "the running one". A launcher that loaded it too early would take the resident's place, and the resident would exit. If no copy answers in time, the launcher becomes the app itself, so a double-click always gives the user the pet.
 - **The LaunchAgent file is the "Stay on" setting (A-5).** File present means on. With it off, a double-click runs the app as an ordinary one. Turning it off deletes the file but does not unload the job, because unloading would end the running app; the job is gone at the next login.
 - **Exit codes matter.** Quit ends with code 0, which macOS leaves alone. Anything else is restarted, at most once every 10 s (launchd's default).
 - **Cmd+Q needs its own menu.** Tauri's ready-made Quit item ends the app directly, without the event that could stop it. The app menu therefore gets its own item on Cmd+Q that hides the window (A-6), and a "Quit Pet Agent" without a shortcut (A-4).
 - **Hiding the window gives the keyboard back.** The pet is still a window of the app, so macOS would keep the app in front. `hide_panel` therefore hides the whole app and shows it again without activating it; a pet the user hid stays hidden.
 - **A panic in any thread ends the app,** because release builds use `panic = "abort"`. That is wanted: macOS restarts it clean.
-- **Crash loop.** A small counter file goes up at each start and is cleared after a healthy minute. At 3, the app starts with only the database, notch and menu bar icon, and the icon says so (A-11).
+- **Crash loop.** A small file, `pet.db.starts`, holds how many starts in a row came within 90 seconds of the one before. At 3, the app starts without the Chrome link and the sync, and the icon says so (A-11). Quit clears it.
+- **A restart must not take the keyboard.** Each new web view brings its app to the front, so a copy started by launchd is a "prohibited" app until its windows are made.
 
 ## Inside the running app
 
@@ -353,7 +354,7 @@ These need a change in the spec or the code, or a check before building on them.
 | Question | In step |
 | --- | --- |
 | Does the Accessibility permission hold when launchd starts the app? | 2 |
-| Does a double-click start a second copy, or does macOS only wake the running one? Both must show the window | 2 |
+| ~~Does a double-click start a second copy, or does macOS only wake the running one?~~ It only wakes the running one (Tauri's `Reopen`). Both show the window | 2, done |
 | How can the app tell that another app is in full screen? Cards need it | 3 |
 | Where does a Canvas feed's address lead? In Study Pet's sample feed it is a calendar page, not the assignment itself, so the fetcher builds the assignment's address from the course and assignment numbers. Check one against the real feed | 3 |
 

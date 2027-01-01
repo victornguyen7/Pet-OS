@@ -22,8 +22,8 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | 0 | Notch test | Done, tested by the user |
 | 1 | Study Pet's code moved here, new identity | Done, tested by a second agent |
 | 2a | Menu bar icon, no Dock icon, Quit and Cmd+Q; issues 7 to 11 | Done, tested by other agents; hand checks wait for the user |
-| 2b | Login item, restart after a crash, one copy, off switch | In progress |
-| 2c | Wake, stored look-away, parts recover alone | Not started |
+| 2b | Login item, restart after a crash, one copy, off switch | Done, tested by a second agent; install waits for 2c and issues 17 and 19 |
+| 2c | Wake, stored look-away, parts recover alone; issues 17 to 19 | In progress |
 | 3 | Notch, cards, Life, task addresses, black app | Not started |
 | 3b | Classifier and fixes | Not started |
 | 4 | Move the history, measure a day | Not started |
@@ -41,7 +41,7 @@ npm run build                           # type check, and bundle the windows
 (cd src-tauri && cargo build)
 (cd src-tauri && cargo test)            # some tests use the real Keychain, under com.hiennguyen.petagent.test*
 npm run tauri dev                       # starts the dev app, "Pet Agent Dev", with pet.db in this folder
-npm run tauri build -- --bundles app --config src-tauri/tauri.daily.conf.json   # the daily app; not run yet
+npm run tauri build -- --bundles app --config src-tauri/tauri.daily.conf.json   # the daily app, for /Applications
 ```
 
 - **Ports:** Vite uses 1430 and 1431. Study Pet keeps 1420 and 1421.
@@ -65,6 +65,39 @@ Checks nobody else can do.
 8. Press Cmd+Q, open the app again, press Cmd+W, open it again and click the red close button. Each only hides the window; the pet and the icon stay, and typing goes to the app you used before. Open it again and press Cmd+H: the pet is hidden too, and "Show pet" brings it back. Try Cmd+Q once with the window in full screen too.
 9. Choose "Quit". The pet and the icon are gone. Start it again, open the app and choose "Quit Pet Agent" in the app menu, beside the Apple menu: the same.
 10. Start it again, then log out of the Mac. Terminal may ask about running processes, because it started the app; Pet Agent itself does not hold the logout up.
+
+**Step 2b, starting and staying on.** These use the daily app, so your real login items change. Quit Study Pet first: both use `Option+Shift+P`. Build with the last command under "Commands"; macOS may ask for your password to use the signing certificate. Then, for each new build, Quit Pet Agent and run:
+
+```bash
+rm -rf "/Applications/Pet Agent.app" && ditto "src-tauri/target/release/bundle/macos/Pet Agent.app" "/Applications/Pet Agent.app"
+```
+
+Delete the copy in `src-tauri/target/release/bundle` afterwards, so you never open that one by mistake: opening it would make macOS start that copy from then on. After the checks Pet Agent starts at every login. To go back to Study Pet, turn the switch in point 8 off and Quit Pet Agent, or remove it.
+
+1. **First start.** Double-click it in Applications. One message says that it stays on, with "OK" and "Don't stay on". Choose OK. Within a few seconds the pet and the app window are there, in front, and typing works. No Dock icon appears, not even briefly. macOS may say that a background item was added. This must print `state = running`:
+   `launchctl print gui/$(id -u)/com.hiennguyen.petagent | grep -m1 "state ="`
+2. **Double-click while running,** with the window hidden, then with another app in front, then on another Space. Each time the window comes to the front, and there is still one pet and one menu bar icon.
+3. **Forced kill.** Wait 2 minutes after the start. Put the cursor in a text in another app, run the next line in Terminal, and go on typing in the other app. The pet is back in about 10 seconds, and no letter is lost.
+   `sleep 5; pkill -9 -f "Pet Agent.app/Contents/MacOS/pet-agent --resident"`
+4. **Crash loop.** Do that kill again twice, each time as soon as the pet is back. Now the icon shows trouble, and its menu says that it kept crashing. Quit and open the app: the trouble is gone.
+5. **Quit.** Choose Quit and wait a minute. It stays gone. Open it: the pet is back.
+6. **Log in again.** Quit, log out and log in. The pet is there within 3 seconds, without the app window. Then restart the Mac once: the same.
+7. **Accessibility.** Allow it from Settings, then log out and in. Settings still says "allowed", now that macOS starts the app.
+8. **Off switch.** In Settings, turn "Stay on all the time" off. The app goes on, and `~/Library/LaunchAgents/com.hiennguyen.petagent.plist` is gone. Log out and in: no pet. Open the app: the pet is there, without a question. Turn the switch on, Quit, and open it again: it stays on as before.
+9. **Saying no.** Only if you want to check it: remove everything (below), build and install it again, and choose "Don't stay on". The pet runs, and the switch in Settings is off.
+
+**To remove it all again** (this deletes what Pet Agent recorded; Study Pet is not touched), choose Quit first, then run:
+
+```bash
+launchctl bootout gui/$(id -u)/com.hiennguyen.petagent      # an error only means that it was not loaded
+rm -f  ~/Library/LaunchAgents/com.hiennguyen.petagent.plist
+rm -rf "/Applications/Pet Agent.app" ~/Library/"Application Support"/com.hiennguyen.petagent
+rm -f  ~/Library/"Application Support"/Google/Chrome/NativeMessagingHosts/com.hiennguyen.petagent.json
+rm -rf ~/Library/Caches/com.hiennguyen.petagent ~/Library/WebKit/com.hiennguyen.petagent
+rm -f  ~/Library/Preferences/com.hiennguyen.petagent.plist
+```
+
+The names must end in `petagent`: `com.hiennguyen.pet` is Study Pet. In Keychain Access, delete the items named `com.hiennguyen.petagent`. In System Settings, remove Pet Agent from Accessibility.
 
 ## Log
 
@@ -105,3 +138,18 @@ Checks nobody else can do.
   - **Checks:** `cargo test`: 72 passed, 0 failed, 2 skipped. `npm run build` passes. No private data, secret or old course code in the uncommitted changes and new files.
   - **How:** test code in a copy of the app, as a bundle named "Pet Agent" with its own identity and database, since deleted. It sent made-up keys to the app's own menu and read which app was in front. Tauri 2.12.1 writes its menu in English whatever the Mac's language, so its Quit is found.
   - **Not checked:** real keys and typing, full screen, other Spaces, a Mac with no other app open, a hide that fails (only read in the code), the pet by eye, and a release build.
+- **Dec 31, 2026 · builder, step 2b:** the LaunchAgent, the launcher, one copy, "Stay on all the time" in Settings, and the crash counter, in `src-tauri/src/launch.rs`. New crate: `tauri-plugin-single-instance` 2.5.5, which the spec names; no other crate changed version. New `src-tauri/Info.plist` with `LSUIElement`.
+  - **Launcher:** it gets macOS to run the app, waits (3 s for the job, 10 s for the app), then starts like any copy. If one is running, the plugin asks that one for its window and ends this one. If none is, because macOS refused, this copy becomes the app, so a double-click never does nothing. The plugin's socket is open before the database is, so while "can't open your data" is shown the launcher ends at once.
+  - **Crash counter:** `pet.db.starts` holds the count and the time of the last start. A start counts on only within 90 seconds of the one before; the third such start goes without the Chrome link and the sync. So nothing has to clear it after a healthy minute, and a kill or a restart now and then never adds up. Quit and logging out clear it. Dev builds count only with `--resident`.
+  - **Keyboard:** not activating at launch was not enough, because wry activates the app for each new web view. A copy started by macOS is therefore "prohibited" until its windows are made.
+  - **Decisions:** `ProcessType` is `Interactive`; without one, macOS limits processor and disk. Staying on is offered only to an app outside disk images and macOS's temporary copies; elsewhere, and in dev builds, the switch is greyed out. Turning it on takes full effect the next time the app is started. Opening a copy at another place replaces the running one.
+  - **Checks:** `cargo test`: 78 passed, 0 failed, 2 skipped; 6 are new, and use a temporary folder and a made-up `launchctl`. `npm run build` passes. `npm run tauri dev` ran 45 seconds without an error.
+  - **Seen with the dev program, also as a made-up app bundle:** a second copy ends with code 0 and shows the first one's window, also when asked while that one is still starting; a second `--resident` shows nothing. Opening the bundle while it runs only wakes the running copy (Tauri's "Reopen"), which shows its window in front. In 5 of 5 starts with `--resident`, the app in front stayed in front and the pet was there. Three starts with kills gave the trouble mode; a normal end removed the counter.
+  - **Release bundle:** built without signing, never opened, and deleted. `Info.plist` has `LSUIElement`, and the message's text is in it.
+  - **Not checked:** anything with the real `launchctl` or LaunchAgents folder, the first message by eye, the switch by clicking, signing (it could ask for the keychain password), a login, and the trouble text by eye.
+- **Dec 31, 2026 · tester, step 2b:** works as asked with a stand-in for launchd; the real one is still unchecked. New: #17 (the first message does not say that activity is noted; fix it before the user installs, because it is shown only once), #18, #19 and #20 (low). #13 to #15 are rightly low. #16 is answered: it needs a newer Tauri, not only `.focused(false)`.
+  - **Checks:** `cargo test`: 78 passed, 0 failed, 2 skipped. `npm run build` passes. `npm run tauri dev` ran 3 minutes without an error, and the real LaunchAgents folder did not change. No private data or secret in the diff and the new files.
+  - **How:** a debug copy of the app as a bundle with its own identity, a made-up home folder, no Keychain, and a script in the place of `launchctl` and launchd. All of it was stopped.
+  - **Seen:** the first start hands over in about a second. Quit ends with code 0 and nothing comes back. After a kill, a real-looking memory fault and a panic it is started again, and the app in front stayed in front. The third quick start went without the Chrome link; Quit and opening again ended that. A double-click during the wait for a restart, a moved app, a damaged file, the switch turned on and off from the page, and a launchd that refuses or is late each left one pet. After "Don't stay on" it does not ask again.
+  - **Corrected above:** the removal steps left three things behind, and point 9 needs a new build.
+  - **Not checked:** the real launchd, a login, a logout, the messages by eye, signing, and a release build.

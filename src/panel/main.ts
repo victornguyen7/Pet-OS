@@ -367,6 +367,17 @@ run(async () => {
   sounds.checked = await invoke<boolean>("sounds");
 });
 
+// A-5: null where the app cannot stay on, such as a dev build (src-tauri/src/launch.rs)
+const stayOn = $<HTMLInputElement>("stay-on");
+async function loadStayOn() {
+  const on = await invoke<boolean | null>("stay_on");
+  stayOn.checked = on === true;
+  stayOn.disabled = on === null;
+  if (on === null) $("stay-on-line").textContent = "Not available in this copy: open Pet Agent from the Applications folder.";
+}
+stayOn.onchange = () => run(() => invoke("stay_on", { set: stayOn.checked }).finally(loadStayOn));
+run(loadStayOn);
+
 // the user's own word on the mode, which beats every rule in src-tauri/src/rules/labels.rs
 const mode = $<HTMLSelectElement>("mode");
 mode.onchange = () => run(() => invoke("declared_mode", { set: mode.value }));

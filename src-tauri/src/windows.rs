@@ -58,16 +58,17 @@ pub(crate) fn toggle_pet(app: &AppHandle) -> tauri::Result<()> {
     }
 }
 
-/// Shows a message and waits for OK. macOS draws it, not this app's own event loop: at start the pet's
+/// Shows a message and waits for the answer: OK, or one of two `buttons`. True only for OK or the first
+/// button, so a message that could not be shown is a no. macOS draws it, not this app's own event loop: at start the pet's
 /// page must not get to call commands while the message is up, because there is no database for them.
 #[cfg(target_os = "macos")]
-pub(crate) fn alert(title: &str, text: &str) {
+pub(crate) fn message(title: &str, text: &str, buttons: Option<(&str, &str)>) -> bool {
     use core_foundation::{base::TCFType, string::{CFString, CFStringRef}};
     use std::{ffi::c_void, ptr::null};
     extern "C" {
         fn CFUserNotificationDisplayAlert(
             timeout: f64, // 0: waits until answered
-            flags: usize, // 0: the "stop" kind
+            flags: usize, // 0: the "stop" kind, 1: a note
             icon: *const c_void,
             sound: *const c_void,
             localization: *const c_void,
@@ -76,15 +77,18 @@ pub(crate) fn alert(title: &str, text: &str) {
             default_button: CFStringRef, // null: "OK"
             alternate_button: CFStringRef,
             other_button: CFStringRef,
-            response: *mut usize,
+            response: *mut usize, // its low 2 bits: 0 is the default button
         ) -> i32;
     }
     let (title, text, mut response) = (CFString::new(title), CFString::new(text), 0);
-    unsafe {
+    let (yes, no) = buttons.map(|(yes, no)| (CFString::new(yes), CFString::new(no))).unzip();
+    let button = |text: &Option<CFString>| text.as_ref().map_or(null(), |text| text.as_concrete_TypeRef());
+    let error = unsafe {
         CFUserNotificationDisplayAlert(
-            0.0, 0, null(), null(), null(),
-            title.as_concrete_TypeRef(), text.as_concrete_TypeRef(), null(), null(), null(),
+            0.0, buttons.is_some() as usize, null(), null(), null(),
+            title.as_concrete_TypeRef(), text.as_concrete_TypeRef(), button(&yes), button(&no), null(),
             &mut response,
-        );
-    }
+        )
+    };
+    error == 0 && response & 3 == 0
 }
