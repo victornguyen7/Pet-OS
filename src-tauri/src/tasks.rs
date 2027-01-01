@@ -16,7 +16,7 @@ pub(crate) fn insert_task(conn: &Connection, t: &NewTask) -> rusqlite::Result<i6
     Ok(conn.last_insert_rowid())
 }
 
-/// `text` is one quick-add line, such as "STAT 310 HW3 Fri 2h". Returns the new task with its id.
+/// `text` is one quick-add line, such as "MATH 101 HW3 Fri 2h". Returns the new task with its id.
 #[tauri::command(async)]
 pub(crate) fn add_task(db: State<Db>, text: String) -> Result<Value, String> {
     let task = parse_quick_add(&text, chrono::Local::now().date_naive())?;
@@ -128,7 +128,7 @@ pub(crate) struct SameAs {
     pub(crate) source: String,
 }
 
-/// "STAT 310" and "STATISTC 310" are the same course to a student: compare the number alone.
+/// "MATH 101" and "MATHEMTC 101" are the same course to a student: compare the number alone.
 pub(crate) fn course_number(course: &str) -> String {
     course.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect()
 }

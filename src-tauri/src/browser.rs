@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::db::{lock, Db};
 
@@ -71,12 +71,17 @@ pub(crate) fn nobody_there(idle: f64, watching: bool) -> bool {
     idle >= IDLE_SECS && !watching
 }
 
-/// The look-away shortcut: 15 minutes from `now`, or back to watching if it was already looking away.
+/// The look-away shortcut and menu item: 15 minutes from `now`, or back to watching if it was already looking away.
 /// Returns until when, 0 when watching again.
 pub(crate) fn look_away(now: i64) -> i64 {
     let until = if now < AWAY_UNTIL.load(Ordering::Relaxed) { 0 } else { now + AWAY_SECS };
     AWAY_UNTIL.store(until, Ordering::Relaxed);
     until
+}
+
+/// The same, and the pet hears until when (epoch seconds); 0 means it is watching again.
+pub(crate) fn toggle_away(app: &AppHandle) -> tauri::Result<()> {
+    app.emit("away", look_away(chrono::Utc::now().timestamp()))
 }
 
 /// The app's end of the link to the extension, for the one thing the app says after hello.

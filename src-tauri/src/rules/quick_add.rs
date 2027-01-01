@@ -1,5 +1,5 @@
 //! Quick add (spec "Daily to-do list and integrations"): one typed line, such as
-//! "STAT 310 HW3 Fri 2h", becomes the fields of a task row.
+//! "MATH 101 HW3 Fri 2h", becomes the fields of a task row.
 
 use std::sync::LazyLock;
 
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn the_spec_example_and_a_bare_title() {
-        assert_eq!(parse("STAT 310 HW3 Fri 2h"), task("HW3", Some("STAT 310"), Some("2026-10-23"), Some(120)));
+        assert_eq!(parse("MATH 101 HW3 Fri 2h"), task("HW3", Some("MATH 101"), Some("2026-10-23"), Some(120)));
         assert_eq!(parse("buy index cards"), task("buy index cards", None, None, None));
     }
 
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn due_and_estimate_in_either_order_with_the_words_before_them() {
         assert_eq!(parse("essay 2h fri"), task("essay", None, Some("2026-10-23"), Some(120)));
-        assert_eq!(parse("Stat HW 5 next Friday"), task("Stat HW 5", None, Some("2026-10-23"), None));
+        assert_eq!(parse("Math HW 5 next Friday"), task("Math HW 5", None, Some("2026-10-23"), None));
         assert_eq!(parse("essay due on next fri 2h"), task("essay", None, Some("2026-10-23"), Some(120)));
         assert_eq!(parse("essay 2h by tomorrow"), task("essay", None, Some("2026-10-21"), Some(120)));
         assert_eq!(parse("what comes next").title, "what comes next"); // no due date after it
@@ -163,10 +163,10 @@ mod tests {
 
     #[test]
     fn course_forms() {
-        assert_eq!(parse("cs61a lab 4").course.as_deref(), Some("CS 61A"));
-        assert_eq!(parse("stat 310 hw3").course.as_deref(), Some("STAT 310"));
+        assert_eq!(parse("art61a lab 4").course.as_deref(), Some("ART 61A"));
+        assert_eq!(parse("math 101 hw3").course.as_deref(), Some("MATH 101"));
         assert_eq!(parse("HW3 fri"), task("HW3", None, Some("2026-10-23"), None));
-        assert_eq!(parse("STAT 310"), task("STAT 310", None, None, None)); // nothing left to be the title
+        assert_eq!(parse("MATH 101"), task("MATH 101", None, None, None)); // nothing left to be the title
         assert_eq!(parse("abc123xyz notes").course, None);
     }
 

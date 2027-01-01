@@ -21,8 +21,8 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | --- | --- | --- |
 | 0 | Notch test | Done, tested by the user |
 | 1 | Study Pet's code moved here, new identity | Done, tested by a second agent |
-| 2a | Menu bar icon, no Dock icon, Quit and Cmd+Q; issues 7 to 9 | In progress |
-| 2b | Login item, restart after a crash, one copy, off switch | Not started |
+| 2a | Menu bar icon, no Dock icon, Quit and Cmd+Q; issues 7 to 11 | Done, tested by other agents; hand checks wait for the user |
+| 2b | Login item, restart after a crash, one copy, off switch | In progress |
 | 2c | Wake, stored look-away, parts recover alone | Not started |
 | 3 | Notch, cards, Life, task addresses, black app | Not started |
 | 3b | Classifier and fixes | Not started |
@@ -51,7 +51,20 @@ npm run tauri build -- --bundles app --config src-tauri/tauri.daily.conf.json   
 
 ## Needs the user
 
-Checks nobody else can do. Empty for now.
+Checks nobody else can do.
+
+**Step 2a, menu bar icon and quitting.** Start the app with `npm run tauri dev`.
+
+1. Click another app and wait 5 seconds. Look at the menu bar in light and in dark mode. The slime is easy to read and has open eyes (watching). There is no Dock icon.
+2. Rest the pointer on the icon, then click it. Both say the state in words.
+3. Choose "Look away for 15 minutes". The slime is crossed out, and the menu says "Stop looking away". Choose that: the eyes are back within 5 seconds.
+4. Choose "Hide pet", then "Show pet". Do the same with `Option+Shift+P`; the menu follows.
+5. With no sound playing in Chrome, touch nothing for 6 minutes. The icon becomes an outline with closed eyes (idle).
+6. Go to another Space and choose "Open app". The window opens there, and typing works without a click. Try it once over a full-screen app, and once after minimizing the window with Cmd+M.
+7. In the window's task field, try Cmd+A, Cmd+C, Cmd+V, Cmd+X and Cmd+Z.
+8. Press Cmd+Q, open the app again, press Cmd+W, open it again and click the red close button. Each only hides the window; the pet and the icon stay, and typing goes to the app you used before. Open it again and press Cmd+H: the pet is hidden too, and "Show pet" brings it back. Try Cmd+Q once with the window in full screen too.
+9. Choose "Quit". The pet and the icon are gone. Start it again, open the app and choose "Quit Pet Agent" in the app menu, beside the Apple menu: the same.
+10. Start it again, then log out of the Mac. Terminal may ask about running processes, because it started the app; Pet Agent itself does not hold the logout up.
 
 ## Log
 
@@ -74,3 +87,21 @@ Checks nobody else can do. Empty for now.
   - **Checks:** `cargo test`: 71 passed, 0 failed, 2 skipped. `npm run build` passes, `npm audit` is clean. The dev app was started with made-up files: not a database, blocked copy, failing step, version 5 with and without unfinished work, locked, read-only, damaged, and a folder. All gave the right text and code 0, and no row was lost. With the cause gone, the blocked and the half-upgraded file opened with every row.
   - **How:** a stand-in answered the message. macOS's real one was also called twice with a 5 second limit, so it closed by itself. All `pet.db*` files made were deleted.
   - **Not checked:** the message by eye, a full disk, and a release build.
+- **Dec 31, 2026 · builder, step 2a:** menu bar icon with its menu (`src-tauri/src/tray.rs`), no Dock icon, and Cmd+Q and closing a window only hide. Quit in the menu bar ends the app with code 0. #7, #8 and #9 fixed, waiting for a test.
+  - **Trouble means:** the last activity sample could not be saved, the feeds cannot be read, or a connected feed fails and has had no good sync for a day (or never). The day is the rule Today already uses, so an hour offline is not trouble. Looking away is shown before trouble, and trouble before idle. Failed page or sound samples are only logged.
+  - **Decisions:** the icon follows the 5 second samples and every click in its menu. Idle means no sample saved for 15 seconds, so it also shows while Pet Agent's own window is in front. Tauri's ready-made app menu stays; only its Quit item is replaced by "Hide Window". The icons are the pet's own pixels; each state has its own shape. Tauri's `tray-icon` feature was turned on; `Cargo.lock` did not change.
+  - **Checks:** `cargo test`: 72 passed, 0 failed, 2 skipped; one test is new, two were extended. `npm run build` passes. The dev app ran 36 seconds without an error. With temporary test code, since removed, in the running app: the words followed each menu choice; the Cmd+Q item and Cmd+W hid the window; the Edit items, Cmd+W and Cmd+H are in the menu; the pet came back after Cmd+H; Quit and macOS's own `terminate:` (used at logout) ended with code 0. A file with a number as a feed address started, logged the error and showed trouble.
+  - **Not checked:** the icon by eye, real clicks and keys, the keyboard and Spaces with "Open app", a real logout, a failing shortcut plugin, and a release build.
+- **Dec 31, 2026 · tester, step 2a:** works as asked, with three new problems: #10 (the keyboard stays with Pet Agent after Cmd+Q and Cmd+W) and #11 (no Quit if macOS hides the icon), both medium, and #12 (low). #7, #8 and #9 are closed. The checks for the user were corrected.
+  - **Checks:** `cargo test`: 72 passed, 0 failed, 2 skipped. `npm run build` passes. The dev app ran 30 seconds without an error, and its `pet.db` was deleted.
+  - **How:** test code inside a copy of the app, with its own database and without the Keychain, Chrome's folder or `google_client.json`. It sent made-up keys to the app's own menu and called the menu bar menu's handler directly.
+  - **Seen:** the words, tooltip and template icon for each state; Cmd+Q, Cmd+W and Cmd+H only hide, and "Open app" brings the window back from each and from minimized; the Edit keys are all there; Quit, Quit twice, and macOS's `terminate:` end with code 0, also during a sync. Without a menu bar icon, Cmd+Q still ends the app.
+  - **Not checked:** the icon in the real menu bar, real clicks and keys, Spaces and full screen, a real logout, a failing shortcut plugin, and a release build.
+- **Dec 31, 2026 · fixer, step 2a:** #10 and #11 fixed, waiting for a test. `hide_panel` in `windows.rs` is now the only way the app window is hidden, and it gives the keyboard back. The app menu has "Quit Pet Agent", without a shortcut. Tauri's own Quit is found by its text; if it is not there, nothing is removed and that is logged.
+  - **Checks:** `cargo test`: 72 passed, 0 failed, 2 skipped; none is new, because this needs a desktop. `npm run build` passes.
+  - **How:** test code in a copy of the app, with its own database and identity, since deleted. Without the fix Pet Agent stayed in front after all three ways of hiding. With it, the app used before was in front again each time, and the pet stayed visible or hidden as it was. Also right: a minimized window, hiding twice, hiding and opening at once, closing from behind another app, and opening after Cmd+H. "Quit Pet Agent" ended the app with code 0.
+  - **Not checked:** real keys and typing, a full-screen window, other Spaces, a Mac with no other app open, the pet by eye (it may blink), and a release build.
+- **Dec 31, 2026 · tester, fixes of step 2a:** #10 and #11 pass and are closed. No new problem. One check for the user was added to point 8 (Cmd+Q in full screen).
+  - **Checks:** `cargo test`: 72 passed, 0 failed, 2 skipped. `npm run build` passes. No private data, secret or old course code in the uncommitted changes and new files.
+  - **How:** test code in a copy of the app, as a bundle named "Pet Agent" with its own identity and database, since deleted. It sent made-up keys to the app's own menu and read which app was in front. Tauri 2.12.1 writes its menu in English whatever the Mac's language, so its Quit is found.
+  - **Not checked:** real keys and typing, full screen, other Spaces, a Mac with no other app open, a hide that fails (only read in the code), the pet by eye, and a release build.

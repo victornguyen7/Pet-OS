@@ -156,7 +156,10 @@ pub(crate) fn open_failed_text(error: &dyn std::error::Error, file: &Path) -> St
     } else {
         "It could not be opened, or could not be updated for this version. Check that your disk is not full, then open Pet Agent again."
     };
-    format!("{what}\n\nYour data was left as it was, in this file:\n{}", file.display())
+    // an upgrade that failed partway keeps the steps before it, so the file may have changed, but no row is lost
+    let has_data = std::fs::metadata(file).is_ok_and(|f| f.is_file() && f.len() > 0);
+    let place = if has_data { "Your data is still in this file:" } else { "Pet Agent keeps your data in this file:" };
+    format!("{what}\n\n{place}\n{}", file.display())
 }
 
 /// Finished days since the switch that have something noted and no saved total yet, oldest first.
@@ -316,7 +319,10 @@ mod tests {
         // any other failure has its own words
         std::fs::write(&file, "not a database, and long enough for SQLite to look at it. ".repeat(20)).unwrap();
         let text = open_failed_text(&*open(&file).unwrap_err(), &file);
-        assert!(text.contains("could not be opened") && text.contains("left as it was"), "{text}");
+        assert!(text.contains("could not be opened") && text.contains("is still in this file"), "{text}");
+        // no file, no data to speak of
+        std::fs::remove_file(&file).unwrap();
+        assert!(!open_failed_text(&rusqlite::Error::InvalidQuery, &file).contains("still"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

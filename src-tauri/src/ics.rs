@@ -390,7 +390,7 @@ impl Event {
 
 // ---- What the app stores ----
 
-/// Canvas ends a summary with the course: "Homework 1 [STATISTC 315 (174949) FA26]" -> title, course.
+/// Canvas ends a summary with the course: "Homework 1 [MATHEMTC 102 (222222) FA26]" -> title, course.
 fn split_course(title: &str) -> (String, Option<String>) {
     static SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\([0-9]+\).*").unwrap());
     match title.strip_suffix(']').and_then(|t| t.rsplit_once('[')) {
@@ -529,14 +529,14 @@ pub(crate) mod tests {
     fn canvas_assignments_whatever_their_date() {
         // the fixture's items are all in September, before the window
         let expected = [
-            task("event-assignment-100001", "Exit ticket 9/8", Some("STATISTC 310"), None, Some("2026-09-08")),
-            task("event-assignment-100002", "Homework 1", Some("STATISTC 315"), Some("2026-09-11T20:00:00Z"), None),
+            task("event-assignment-100001", "Exit ticket 9/8", Some("MATHEMTC 101"), None, Some("2026-09-08")),
+            task("event-assignment-100002", "Homework 1", Some("MATHEMTC 102"), Some("2026-09-11T20:00:00Z"), None),
         ];
         let items = parse(CANVAS, "canvas");
         assert_eq!((items.len(), &items[..2]), (3, &expected[..]));
         // folded and escaped
         let FeedItem::Task { title, course, .. } = &items[2] else { panic!() };
-        assert_eq!((title.as_str(), course.as_deref()), ("🤖 AI Track, Project 2, Assembly Simulator - Part 1 (PROJECT ASSIGNMENT)", Some("COMPSCI 230")));
+        assert_eq!((title.as_str(), course.as_deref()), ("🤖 3D Track, Project 2, Marble Run Builder - Part 1 (PROJECT ASSIGNMENT)", Some("HISTORY 200")));
         assert_eq!(parse(&CANVAS.replace('\n', "\r\n"), "canvas"), items);
         // other events only inside the window
         let september = parse_feed(CANVAS, "canvas", day("2026-09-14"), day("2026-09-21")).unwrap();
@@ -561,7 +561,7 @@ pub(crate) mod tests {
         items.sort_by_key(json_start);
         // Tuesdays and Thursdays at 10:00 in New York (UTC-4 in October); Thursday the 8th is left out
         let expected = [
-            event("lecture123@google.com", "STAT 310 lecture", "2026-10-06T14:00:00Z", "2026-10-06T15:15:00Z", false),
+            event("lecture123@google.com", "MATH 101 lecture", "2026-10-06T14:00:00Z", "2026-10-06T15:15:00Z", false),
             event("dentist456@google.com", "Dentist", "2026-10-07T18:00:00Z", "2026-10-07T19:00:00Z", false),
             event("holiday789@google.com", "No classes", "2026-10-09", "2026-10-10", true),
         ];

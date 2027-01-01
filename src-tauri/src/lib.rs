@@ -22,6 +22,9 @@ mod browser;
 #[cfg(target_os = "macos")]
 mod monitor;
 
+#[cfg(target_os = "macos")]
+mod tray;
+
 mod modes;
 
 mod session;
@@ -44,6 +47,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(Syncing::default())
         .setup(|app| {
+            // no Dock icon: the pet and the menu bar icon are the way in
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             // dev builds keep pet.db in the project root, where it is easy to inspect;
             // release builds use the OS app data dir
             let dir = if cfg!(debug_assertions) {
@@ -59,14 +65,27 @@ pub fn run() {
                 windows::alert("Pet Agent can't open your data", &db::open_failed_text(&*e, &file));
                 std::process::exit(0) // any other code makes launchd start the app again, in a loop
             });
-            move_feed_urls_to_keychain(&conn, &app.config().identifier)?;
+            // from here on an error is logged and the app carries on: ending now would make launchd start it
+            // again, to fail the same way
+            if let Err(e) = move_feed_urls_to_keychain(&conn, &app.config().identifier) {
+                eprintln!("feed addresses not moved to the Keychain: {e}");
+            }
             app.manage(Db(Mutex::new(conn)));
             // pages from the Chrome extension; the pet works without them
             #[cfg(unix)]
-            if let Err(e) = browser::start(app.handle().clone(), &dir, &app.path().home_dir()?) {
+            if let Err(e) = app
+                .path()
+                .home_dir()
+                .map_err(std::io::Error::other)
+                .and_then(|home| browser::start(app.handle().clone(), &dir, &home))
+            {
                 eprintln!("browser extension link failed: {e}");
             }
             app.manage(DataDir(dir));
+            #[cfg(target_os = "macos")]
+            if let Err(e) = tray::start(app.handle()) {
+                eprintln!("menu bar icon failed: {e}");
+            }
             #[cfg(target_os = "macos")]
             monitor::start(app.handle().clone());
 
@@ -108,36 +127,35 @@ pub fn run() {
 
             // P-1: one shortcut hides/shows the pet. PR-3: another makes it look away for 15 minutes.
             #[cfg(desktop)]
-            app.handle().plugin(
+            let shortcuts = app.handle().plugin(
                 tauri_plugin_global_shortcut::Builder::new()
                     .with_handler(|app, shortcut, event| {
                         if event.state != tauri_plugin_global_shortcut::ShortcutState::Pressed {
                             return;
                         }
-                        #[cfg(unix)]
-                        if shortcut.key == tauri_plugin_global_shortcut::Code::KeyL {
-                            // the pet hears until when (epoch seconds); 0 means it is watching again
-                            let _ = app.emit("away", browser::look_away(chrono::Utc::now().timestamp()));
-                            return;
-                        }
-                        if let Some(pet) = app.get_webview_window("pet") {
-                            let _ = if pet.is_visible().unwrap_or(false) {
-                                pet.hide()
-                            } else {
-                                pet.show()
-                            };
-                        }
+                        let _ = match shortcut.key {
+                            #[cfg(unix)]
+                            tauri_plugin_global_shortcut::Code::KeyL => browser::toggle_away(app),
+                            _ => windows::toggle_pet(app),
+                        };
+                        #[cfg(target_os = "macos")]
+                        tray::refresh(app);
                     })
                     .build(),
-            )?;
+            );
             // another program, or a second copy of this app, may hold either key already: the pet
             // starts without that one
             #[cfg(desktop)]
-            for keys in ["alt+shift+p", "alt+shift+l"] {
-                use tauri_plugin_global_shortcut::GlobalShortcutExt;
-                if let Err(e) = app.global_shortcut().register(keys) {
-                    eprintln!("shortcut {keys} not available: {e}");
+            match shortcuts {
+                Ok(()) => {
+                    for keys in ["alt+shift+p", "alt+shift+l"] {
+                        use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                        if let Err(e) = app.global_shortcut().register(keys) {
+                            eprintln!("shortcut {keys} not available: {e}");
+                        }
+                    }
                 }
+                Err(e) => eprintln!("shortcuts failed: {e}"),
             }
 
             #[cfg(target_os = "macos")]
@@ -147,12 +165,11 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // closing the panel only hides it, so the pet can reopen it
-            if window.label() == "panel" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
+            // A-6: closing the app window, the only one that can be closed, just hides it; logging out does
+            // not come through here
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = windows::hide_panel(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -522,7 +539,7 @@ mod tests {
         let feed = |v: Value| serde_json::from_value::<Vec<FeedItem>>(v).unwrap();
         let hw = |title: &str, due_at: &str| {
             json!({ "kind": "task", "source": "canvas", "uid": "event-assignment-1", "title": title,
-                    "course": "STATISTC 315", "due_at": due_at, "due_date": null })
+                    "course": "MATHEMTC 102", "due_at": due_at, "due_date": null })
         };
         let all_day = |uid: &str, due: &str| {
             json!({ "kind": "task", "source": "canvas", "uid": uid, "title": uid, "course": null, "due_at": null, "due_date": due })
@@ -602,6 +619,16 @@ mod tests {
         save_feed_status(&conn, "canvas", json!({ "at": "T2", "error": "offline" })).unwrap();
         save_feed_status(&conn, "canvas", json!({ "at": "T3", "error": "offline" })).unwrap();
         assert_eq!(status(), json!({ "at": "T3", "error": "offline", "ok_at": "T1" }));
+        // the menu bar icon shows trouble only after a day without a good sync, or with none at all
+        let day = 24 * 60 * 60;
+        let failing = |status: Value, now: i64| {
+            conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('feed_status_canvas', ?1)", [status.to_string()]).unwrap();
+            feeds_failing(&conn, now).unwrap()
+        };
+        let offline = json!({ "at": "T3", "error": "offline", "ok_at": "1970-01-01T00:00:00Z" });
+        assert!(!failing(offline.clone(), day - 1) && failing(offline, day));
+        assert!(failing(json!({ "at": "T0", "error": "offline" }), 0));
+        assert!(!failing(json!({ "at": "1970-01-01T00:00:00Z", "tasks": 1, "events": 0 }), 9 * day));
     }
 
     #[test]
@@ -652,6 +679,10 @@ mod tests {
         move_feed_urls_to_keychain(&conn, kc).unwrap();
         assert_eq!(setting(&conn, "feed_url_canvas").unwrap().as_deref(), Some(IN_KEYCHAIN));
         assert_eq!(urls(&conn)[0], ("canvas", Ok("https://example.com/old.ics".to_string())));
+        // a value that is not text cannot be moved or synced: an error for the log and the menu bar icon
+        conn.execute("UPDATE setting SET value = 5 WHERE key = 'feed_url_canvas'", []).unwrap();
+        assert!(move_feed_urls_to_keychain(&conn, kc).is_err() && feeds_failing(&conn, 0).is_err());
+        conn.execute("UPDATE setting SET value = ?1 WHERE key = 'feed_url_canvas'", [IN_KEYCHAIN]).unwrap();
         // a marker with nothing behind it is that feed's error, not a crash
         keychain_delete(kc, "feed_url_canvas");
         assert_eq!(urls(&conn)[0], ("canvas", Err("the address is missing from the Keychain; paste it again".to_string())));
@@ -819,7 +850,7 @@ mod tests {
 
     #[test]
     fn a_typed_line_becomes_a_row() {
-        let task = parse_quick_add("STAT 310 HW3 2026-10-23 2h", "2026-10-20".parse().unwrap()).unwrap();
+        let task = parse_quick_add("MATH 101 HW3 2026-10-23 2h", "2026-10-20".parse().unwrap()).unwrap();
         let conn = Connection::open_in_memory().unwrap();
         init_db(&conn).unwrap();
         assert_eq!(insert_task(&conn, &task).unwrap(), 1);
@@ -828,7 +859,7 @@ mod tests {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })
             .unwrap();
-        assert_eq!(row, ("HW3".into(), "STAT 310".into(), "2026-10-23".into(), 120, "todo".into()));
+        assert_eq!(row, ("HW3".into(), "MATH 101".into(), "2026-10-23".into(), 120, "todo".into()));
     }
 
     /// Writes to the real login Keychain under a service name of its own, then removes it.
@@ -876,17 +907,17 @@ mod tests {
             insert_task(&conn, &t).unwrap()
         };
         let feed: Vec<FeedItem> = serde_json::from_value(json!([
-            { "kind": "task", "uid": "event-assignment-1", "title": "Homework 3", "course": "STATISTC 310", "due_at": null, "due_date": "2030-01-11" },
-            { "kind": "task", "uid": "event-assignment-2", "title": "Lab 2", "course": "BIOLOGY 151", "due_at": null, "due_date": "2030-01-11" },
-            { "kind": "task", "uid": "event-assignment-3", "title": "Quiz A", "course": "COMPSCI 230", "due_at": null, "due_date": "2030-01-12" },
-            { "kind": "task", "uid": "event-assignment-4", "title": "Quiz B", "course": "COMPSCI 230", "due_at": null, "due_date": "2030-01-12" }
+            { "kind": "task", "uid": "event-assignment-1", "title": "Homework 3", "course": "MATHEMTC 101", "due_at": null, "due_date": "2030-01-11" },
+            { "kind": "task", "uid": "event-assignment-2", "title": "Lab 2", "course": "ART 103", "due_at": null, "due_date": "2030-01-11" },
+            { "kind": "task", "uid": "event-assignment-3", "title": "Quiz A", "course": "HISTORY 200", "due_at": null, "due_date": "2030-01-12" },
+            { "kind": "task", "uid": "event-assignment-4", "title": "Quiz B", "course": "HISTORY 200", "due_at": null, "due_date": "2030-01-12" }
         ]))
         .unwrap();
         sync_feed(&conn, "canvas", &feed, "2030-01-01T00:00:00Z").unwrap();
-        let hw = typed("HW3", Some("STAT 310"), Some("2030-01-11"), Some(120));
-        let other_day = typed("HW4", Some("STAT 310"), Some("2030-01-18"), None);
+        let hw = typed("HW3", Some("MATH 101"), Some("2030-01-11"), Some(120));
+        let other_day = typed("HW4", Some("MATH 101"), Some("2030-01-18"), None);
         let no_course = typed("read chapter", None, Some("2030-01-11"), None);
-        let two_matches = typed("quiz", Some("CS 230"), Some("2030-01-12"), None);
+        let two_matches = typed("quiz", Some("HIST 200"), Some("2030-01-12"), None);
         let find = |id: i64| tasks(&conn).unwrap().into_iter().find(|t| t.id == id);
         let canvas_hw = tasks(&conn).unwrap().into_iter().find(|t| t.title == "Homework 3").unwrap().id;
 
@@ -971,14 +1002,14 @@ mod tests {
 
         // unticking a course hides its imported tasks only, and ticking it brings them back
         let shown = || json!(courses(&conn).unwrap());
-        assert_eq!(shown()[0], json!({ "course": "COMPSCI 230", "open": 2, "hidden": false })); // the lab is done, so BIOLOGY 151 has nothing open
-        set_course_shown(&conn, "COMPSCI 230", false).unwrap();
-        set_course_shown(&conn, "COMPSCI 230", false).unwrap();
-        let typed_230 = typed("my own", Some("COMPSCI 230"), None, None);
-        assert_eq!(shown()[0], json!({ "course": "COMPSCI 230", "open": 2, "hidden": true }));
+        assert_eq!(shown()[0], json!({ "course": "HISTORY 200", "open": 2, "hidden": false })); // the lab is done, so ART 103 has nothing open
+        set_course_shown(&conn, "HISTORY 200", false).unwrap();
+        set_course_shown(&conn, "HISTORY 200", false).unwrap();
+        let typed_200 = typed("my own", Some("HISTORY 200"), None, None);
+        assert_eq!(shown()[0], json!({ "course": "HISTORY 200", "open": 2, "hidden": true }));
         let titles = || tasks(&conn).unwrap().into_iter().map(|t| t.title).collect::<Vec<_>>();
-        assert!(!titles().contains(&"Quiz A".to_string()) && find(typed_230).is_some());
-        set_course_shown(&conn, "COMPSCI 230", true).unwrap();
+        assert!(!titles().contains(&"Quiz A".to_string()) && find(typed_200).is_some());
+        set_course_shown(&conn, "HISTORY 200", true).unwrap();
         assert!(titles().contains(&"Quiz A".to_string()) && titles().contains(&"Quiz B".to_string()));
     }
 }

@@ -89,7 +89,7 @@ CREATE TABLE task (
             reminded_at TEXT, hidden_at TEXT,
             CHECK (due_at IS NULL OR due_date IS NULL)
         );
-INSERT INTO "task" VALUES(7,'Homework 3','STATISTC 310',NULL,'2026-12-31',120,'todo',NULL,NULL,'2026-12-01T00:00:00Z',NULL,NULL);
+INSERT INTO "task" VALUES(7,'Homework 3','MATHEMTC 101',NULL,'2026-12-31',120,'todo',NULL,NULL,'2026-12-01T00:00:00Z',NULL,NULL);
 INSERT INTO "task" VALUES(9,'Old lab',NULL,NULL,NULL,NULL,'done','2026-11-02T01:00:00Z',NULL,'2026-11-01T00:00:00Z',NULL,'2026-11-03T00:00:00Z');
 CREATE TABLE task_source_link (
             id INTEGER PRIMARY KEY,

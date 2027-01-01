@@ -195,6 +195,7 @@ pub(crate) fn start(app: AppHandle) {
         let mut keeper = Keeper::default();
         let mut heard = None; // the drift state and audio the windows last heard
         loop {
+            crate::tray::refresh(&app); // first, so it follows every sample, also one that ended early
             std::thread::sleep(std::time::Duration::from_secs(SAMPLE_SECS));
             let now = chrono::Utc::now().timestamp();
             if paused(now) {
@@ -255,6 +256,7 @@ pub(crate) fn start(app: AppHandle) {
                 }
                 Ok::<_, String>((state, audio))
             });
+            crate::tray::sampled(checked.is_ok(), now);
             match checked {
                 Ok(now) if heard.as_ref() != Some(&now) => {
                     let mut state = json!(now.0);

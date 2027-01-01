@@ -138,7 +138,7 @@ A new event can interrupt any movement, and buttons work before it ends. With Re
 
 ## Words
 
-- Say the thing first: "STAT 310 Homework 5", then "Due tonight at 11:59 PM".
+- Say the thing first: "MATH 101 Homework 5", then "Due tonight at 11:59 PM".
 - Buttons say what happens: "Start Homework 5", not "OK".
 - A guess sounds like a guess: "Looks like work to me."
 - Never about the user's worth, intelligence or appearance. The voices Gentle, Sassy and Roast stay, and change only the drift and welcome lines.

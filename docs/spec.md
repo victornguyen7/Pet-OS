@@ -43,7 +43,7 @@ Requirement IDs from Study Pet are kept (P-1, C-2, ...). New ones start with A, 
 | Starting | Opened by hand each time | Opened by hand once, then at every login | New |
 | After a crash | Stays closed until reopened | Restarted by macOS | New |
 | Closing the app window | Hides it; the pet stays | Same | Carry over |
-| Quitting | Like any app, so Cmd+Q ends it | Only "Quit" in the menu bar icon | New |
+| Quitting | Like any app, so Cmd+Q ends it | Only "Quit" in the menu bar icon or the app menu | New |
 | Presence | Pet window, plus an ordinary Dock app | The pet in the notch and a menu bar icon, no Dock icon | New |
 | Questions and reminders | A bubble; answers are given in the app window | A card that drops from the notch, with buttons | New |
 | A second copy | Nothing prevents one | Opens the window of the running one | New |
@@ -65,9 +65,9 @@ Requirement IDs from Study Pet are kept (P-1, C-2, ...). New ones start with A, 
 | A-1 | **Open once.** The first launch explains in one sentence that the pet will stay on and start at login, then sets that up. Nothing more is needed. | New |
 | A-2 | **Back at login.** The pet is visible within 3 s of login. | New |
 | A-3 | **Back after a crash.** If the app ends unexpectedly, macOS starts it again within about 10 s. At most the last minute of activity is lost. | New |
-| A-4 | **Quit means quit.** "Quit" in the menu bar icon stops it until the next login or the next time it is opened. It is never restarted against the user's wish. | New |
+| A-4 | **Quit means quit.** "Quit" in the menu bar icon, or "Quit Pet Agent" in the app menu in case macOS hides the icon, stops it until the next login or the next time it is opened. It is never restarted against the user's wish. | New |
 | A-5 | **Off switch.** "Stay on all the time" in Settings, on by default. Turning it off removes the login item and leaves an ordinary app. | New |
-| A-6 | **Hard to close by accident.** Cmd+Q and closing the app window only hide it. Cmd+Q needs the app's own menu item, because Tauri's ready-made Quit item ends the app and cannot be stopped. | New |
+| A-6 | **Hard to close by accident.** Cmd+Q and closing the app window only hide it, and the app used before gets the keyboard back. "Quit Pet Agent" has no shortcut. Cmd+Q needs the app's own menu item, because Tauri's ready-made Quit item ends the app and cannot be stopped. | New |
 | A-7 | **One copy.** Opening the app again shows the window of the one already running. | New |
 | A-8 | **Menu bar icon.** Shows whether the pet is watching, idle, looking away or in trouble. Its menu has Open app, Hide or show pet, Look away for 15 minutes, and Quit. | New |
 | A-9 | **Wake.** After sleep the pet syncs its feeds and refreshes Today at once. Time asleep is never counted as activity. | Change |
@@ -184,7 +184,7 @@ After a crash the keeper starts from off and needs 5 minutes of Study or Work ag
 
 ### Tasks, imports and reminders
 
-- **Quick add:** "STAT 310 HW3 Fri 2h" becomes a title, course, due date and estimate.
+- **Quick add:** "MATH 101 HW3 Fri 2h" becomes a title, course, due date and estimate.
 - **Views:** Today and All, with the day's calendar events above the tasks.
 - **Sources, read-only:** Canvas by calendar feed; Google Calendar by sign-in, secret address or an uploaded .ics file.
 - **Sync:** at launch, every half hour, on "Sync now", and on wake (A-9). A re-sync never undoes a checked task. Items gone from the source are flagged, not removed.

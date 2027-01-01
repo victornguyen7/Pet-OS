@@ -116,7 +116,8 @@ sequenceDiagram
 - **The launcher waits before it loads the single-instance plugin.** The first copy to load that plugin becomes "the running one". A launcher that loaded it too early would take the resident's place, and the resident would exit.
 - **The LaunchAgent file is the "Stay on" setting (A-5).** File present means on. With it off, a double-click runs the app as an ordinary one. Turning it off deletes the file but does not unload the job, because unloading would end the running app; the job is gone at the next login.
 - **Exit codes matter.** Quit ends with code 0, which macOS leaves alone. Anything else is restarted, at most once every 10 s (launchd's default).
-- **Cmd+Q needs its own menu.** Tauri's ready-made Quit item ends the app directly, without the event that could stop it. The app menu therefore gets its own item on Cmd+Q that hides the window (A-6).
+- **Cmd+Q needs its own menu.** Tauri's ready-made Quit item ends the app directly, without the event that could stop it. The app menu therefore gets its own item on Cmd+Q that hides the window (A-6), and a "Quit Pet Agent" without a shortcut (A-4).
+- **Hiding the window gives the keyboard back.** The pet is still a window of the app, so macOS would keep the app in front. `hide_panel` therefore hides the whole app and shows it again without activating it; a pet the user hid stays hidden.
 - **A panic in any thread ends the app,** because release builds use `panic = "abort"`. That is wanted: macOS restarts it clean.
 - **Crash loop.** A small counter file goes up at each start and is cleared after a healthy minute. At 3, the app starts with only the database, notch and menu bar icon, and the icon says so (A-11).
 

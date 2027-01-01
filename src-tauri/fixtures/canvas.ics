@@ -11,7 +11,7 @@ UID:event-assignment-100001
 DTSTART;VALUE=DATE;VALUE=DATE:20260908
 CLASS:PUBLIC
 SEQUENCE:0
-SUMMARY:Exit ticket 9/8 [STATISTC 310 (111111) FA26]
+SUMMARY:Exit ticket 9/8 [MATHEMTC 101 (111111) FA26]
 URL;VALUE=URI:https://school.instructure.com/calendar?include_contexts=cour
  se_1&month=09&year=2026#assignment_100001
 END:VEVENT
@@ -24,7 +24,7 @@ CLASS:PUBLIC
 DESCRIPTION:Submit one PDF.\n\nLate work: see the syllabus\; no exceptions
  . UID:not-a-property
 SEQUENCE:0
-SUMMARY:Homework 1 [STATISTC 315 (222222) FA26]
+SUMMARY:Homework 1 [MATHEMTC 102 (222222) FA26]
 URL;VALUE=URI:https://school.instructure.com/calendar?include_contexts=cour
  se_2&month=09&year=2026#assignment_100002
 END:VEVENT
@@ -34,8 +34,8 @@ UID:event-assignment-100003
 DTSTART;VALUE=DATE;VALUE=DATE:20261012
 CLASS:PUBLIC
 SEQUENCE:0
-SUMMARY:🤖 AI Track\, Project 2\, Assembly Simulator - Part 1 (PROJECT ASSI
- GNMENT) [COMPSCI 230 (333333) FA26]
+SUMMARY:🤖 3D Track\, Project 2\, Marble Run Builder - Part 1 (PROJECT ASSI
+ GNMENT) [HISTORY 200 (333333) FA26]
 URL;VALUE=URI:https://school.instructure.com/calendar?include_contexts=cour
  se_3&month=10&year=2026#assignment_100003
 END:VEVENT
@@ -46,7 +46,7 @@ DTSTART:20260915T140000Z
 DTEND:20260915T151500Z
 CLASS:PUBLIC
 SEQUENCE:0
-SUMMARY:Office hours [CICS 298A (444444) FA26]
+SUMMARY:Office hours [HISTORY 201A (444444) FA26]
 BEGIN:VALARM
 ACTION:DISPLAY
 DESCRIPTION:Reminder

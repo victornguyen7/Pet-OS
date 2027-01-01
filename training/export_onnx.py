@@ -20,7 +20,7 @@ from train import DATA, load
 INPUTS = ["domain", "title", "near", "letters"]
 WORD = r"[\p{L}\p{N}_]{2,}"  # scikit-learn's default word; ONNX's own default knows only a-z
 TRICKY = ["", " ", "a", "a b c", "Café Déjà Vu", "Học máy tiếng Việt", "機械学習 の 講義", "🎧 lo-fi 🎧 beats", "tabs\tand\nlines  x",
-          "CS 230: HW-3 (due 11/5)", "it's C++ & C#", "ÉCOLE ÜBER", "½ price x² ٣٤", "unseenword zzzqqq", "a" * 3000]
+          "HIST 200: HW-3 (due 11/5)", "it's C++ & C#", "ÉCOLE ÜBER", "½ price x² ٣٤", "unseenword zzzqqq", "a" * 3000]
 
 
 def pad(title):

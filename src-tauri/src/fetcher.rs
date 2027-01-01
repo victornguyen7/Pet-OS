@@ -338,7 +338,7 @@ mod tests {
         let mut gone = item("gone@google.com", "Called off", json!({ "date": "2026-10-09" }), json!({ "date": "2026-10-10" }));
         gone["status"] = json!("cancelled");
         vec![
-            item("lecture123@google.com", "STAT 310 lecture", json!({ "dateTime": "2026-10-06T10:00:00-04:00" }), json!({ "dateTime": "2026-10-06T11:15:00-04:00" })),
+            item("lecture123@google.com", "MATH 101 lecture", json!({ "dateTime": "2026-10-06T10:00:00-04:00" }), json!({ "dateTime": "2026-10-06T11:15:00-04:00" })),
             item("dentist456@google.com", "Dentist", json!({ "dateTime": "2026-10-07T18:00:00Z" }), json!({ "dateTime": "2026-10-07T19:00:00Z" })),
             item("holiday789@google.com", "No classes", json!({ "date": "2026-10-09" }), json!({ "date": "2026-10-10" })),
             gone,

@@ -207,6 +207,17 @@ pub(crate) fn feed_list(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
         .collect()
 }
 
+/// Whether a feed fails and has had no good sync for a day, or never: the rule behind Today's "has not
+/// synced" line, so a laptop that is offline for an hour is not trouble. An error if the feeds cannot be read.
+pub(crate) fn feeds_failing(conn: &Connection, now: i64) -> rusqlite::Result<bool> {
+    saved_feeds(conn, "feed_url_")?; // one that cannot be read stops every sync
+    Ok(feed_list(conn)?.iter().any(|feed| {
+        let status = &feed["status"];
+        let good = status["ok_at"].as_str().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+        status["error"].is_string() && good.is_none_or(|at| now - at.timestamp() >= 24 * 60 * 60)
+    }))
+}
+
 // ---- Google by sign-in (docs/google_calendar_oauth.md) ----
 
 pub(crate) const GOOGLE_TOKEN: &str = "google_refresh_token";
