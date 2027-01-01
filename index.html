@@ -8,8 +8,12 @@
     <script type="module" src="/src/pet/main.ts"></script>
   </head>
   <body>
-    <!-- P-2: eyes are closed unless capture is active; add class "watching" to open them -->
-    <p id="bubble" role="status" hidden></p>
-    <button id="pet" aria-label="Pet Agent: click to open the panel, drag to move"><span id="headphones"></span></button>
+    <!-- one page for both of the pet's windows: main.ts puts "notch" or "drift" on the body -->
+    <main id="shape">
+      <p id="line" role="status"></p>
+      <div id="pet" class="waking" role="img" aria-label="Pet"><span id="headphones"></span></div>
+      <span id="ring" role="progressbar" aria-label="Today's study and work toward your daily goal" aria-valuemin="0" aria-valuemax="100"></span>
+      <button id="open" aria-label="Pet Agent: open the app"></button>
+    </main>
   </body>
 </html>

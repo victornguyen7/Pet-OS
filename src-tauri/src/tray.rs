@@ -10,7 +10,8 @@ use crate::browser::{paused, toggle_away, GAP_SECS};
 use crate::db::{lock, Db};
 use crate::feeds::feeds_failing;
 use crate::launch::FEWER_PARTS;
-use crate::windows::{hide_panel, open_panel, toggle_pet};
+use crate::notch;
+use crate::windows::{hide_panel, open_panel};
 
 // ---- Menu bar icon (A-8), and Cmd+Q (A-6) ----
 
@@ -91,7 +92,7 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
     let (pet, away) = (item("pet", "Hide pet")?, item("away", "Look away for 15 minutes")?);
     let line = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&state, &line, &item("open", "Open app")?, &pet, &away, &line, &item("quit", "Quit")?])?;
-    let icon = TrayIconBuilder::new().icon(State::Idle.icon()).icon_as_template(true).menu(&menu).build(app)?;
+    let icon = TrayIconBuilder::new().icon_templated(State::Idle.icon()).menu(&menu).build(app)?;
     app.manage(Tray { icon, state, pet, away, shown: Mutex::new(None) });
     app.on_menu_event(on_menu);
     refresh(app);
@@ -119,7 +120,7 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
     let done = match event.id().as_ref() {
         "open" => open_panel(app),
         "hide" => hide_panel(app),
-        "pet" => toggle_pet(app),
+        "pet" => notch::toggle(app),
         "away" => toggle_away(app),
         "quit" => return app.exit(0), // 0: macOS must not start it again (A-4)
         _ => return,
@@ -140,12 +141,12 @@ pub(crate) fn refresh(app: &AppHandle) {
     // sent, not waited for: an open menu may hold the main thread up, and the monitor must go on
     let _ = app.run_on_main_thread(move || {
         let Some(tray) = handle.try_state::<Tray>() else { return };
-        let pet = handle.get_webview_window("pet").is_some_and(|pet| pet.is_visible().unwrap_or(false));
+        let pet = notch::visible(&handle);
         if lock(&tray.shown).replace((state, pet)) == Some((state, pet)) {
             return;
         }
         let draw = || {
-            tray.icon.set_icon_with_as_template(Some(state.icon()), true)?;
+            tray.icon.set_icon_templated(Some(state.icon()))?;
             tray.icon.set_tooltip(Some(format!("{}: {}", handle.package_info().name, state.words())))?;
             tray.state.set_text(state.words())?;
             tray.pet.set_text(if pet { "Hide pet" } else { "Show pet" })?;

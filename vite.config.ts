@@ -10,7 +10,7 @@ export default defineConfig(() => ({
   //
   // 1. prevent Vite from obscuring rust errors
   clearScreen: false,
-  // two windows, two pages: the pet (index.html) and the panel
+  // two pages: the pet's two windows (index.html) and the panel
   build: { rolldownOptions: { input: ["index.html", "panel.html"] } },
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {

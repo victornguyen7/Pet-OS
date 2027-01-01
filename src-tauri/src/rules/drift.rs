@@ -4,8 +4,6 @@
 //! Step 1 after 30 s (a glance), step 2 after 2 min (a speech bubble), step 3 after 5 min (the pet sits
 //! in the way), step 4 after 10 min (the app blocks the site for 5 minutes, if the user opted in).
 
-use serde::Serialize;
-
 use super::labels::{classify, Mode, Rules, Source, Thing, GAP_SECS};
 
 const STEPS: [(i64, u8); 4] = [(30, 1), (120, 2), (300, 3), (600, 4)]; // seconds of drift -> step
@@ -32,12 +30,12 @@ fn is_music(front: &Thing, rules: &Rules) -> bool {
     classify(front, None, rules, false).1 == Some(Source::Music)
 }
 
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
-struct DriftState {
-    step: u8,             // 0 to 4
-    seconds: i64,         // drift so far
-    what: Option<String>, // its name
-    returned: bool,       // true on the one update that ends drift the pet had spoken up about
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct DriftState {
+    pub(crate) step: u8,             // 0 to 4
+    pub(crate) seconds: i64,         // drift so far
+    pub(crate) what: Option<String>, // its name
+    pub(crate) returned: bool,       // true on the one update that ends drift the pet had spoken up about
 }
 
 #[derive(Default)]
@@ -71,14 +69,12 @@ impl Drift {
     }
 }
 
-/// What the pet follows. All but `take_break` is the "drift" event (`DriftState` in src/pet/main.ts).
-#[derive(Serialize, Clone, Debug, PartialEq)]
+/// What the pet follows (rules/pet.rs).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Watch {
-    #[serde(flatten)]
-    drift: DriftState,
+    pub(crate) drift: DriftState,
     pub(crate) on: bool,           // the keeper is on
     pub(crate) mode: Option<Mode>, // of what is in front right now, not smoothed
-    #[serde(skip)]
     pub(crate) take_break: bool, // true on the one update that suggests a break
 }
 
@@ -392,14 +388,5 @@ mod tests {
         }
         // shorter than the time it takes to turn on: said as it turns on
         assert_eq!(breaks(samples(&mut Keeper::default(), 0, 600, &Sample { break_after_min: 1, ..STUDY })), [300]);
-    }
-
-    #[test]
-    fn the_event_the_pet_reads() {
-        // `DriftState` in src/pet/main.ts; monitor.rs adds "audio"
-        let steam = app("Steam", Some("com.valvesoftware.steam"));
-        let state = Keeper::default().watch(0, &steam, None, None, &Rules::new(), 50);
-        let expected = serde_json::json!({ "step": 0, "seconds": 0, "what": null, "returned": false, "on": false, "mode": "relax" });
-        assert_eq!(serde_json::to_value(state).unwrap(), expected);
     }
 }

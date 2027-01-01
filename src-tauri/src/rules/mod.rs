@@ -3,5 +3,6 @@
 
 pub(crate) mod drift;
 pub(crate) mod labels;
+pub(crate) mod pet;
 pub(crate) mod quick_add;
 pub(crate) mod streaks;

@@ -133,6 +133,11 @@ Buttons are 36 high, mode labels 40, with 8 between them.
 | A card closes or shrinks | The content fades, then the shape goes back up | 220 ms |
 | Drift | The pet hops from the notch to the middle | 500 ms |
 | Back | The pet hops home | 350 ms |
+| A nudge | The pet rocks 3 times, then holds still; again in the middle and when it is back in the notch | 3.6 s |
+| "Welcome back" | The pet hops 6 times | 2.4 s |
+| Sound starts | The pet bobs 6 times, then only wears its headphones | 5.4 s |
+
+No movement goes on without an end: one that does keeps macOS drawing, which cost up to half a processor core.
 
 A new event can interrupt any movement, and buttons work before it ends. With Reduce Motion on, everything fades for 150 ms and the pet does not hop. These times are a starting point, to be tuned in the real app.
 

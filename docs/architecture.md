@@ -63,9 +63,8 @@ Step 1 copies Study Pet's folders. New files are marked.
 
 ```text
 src/                    windows, TypeScript, no state of their own
-  notch/                NEW  resting strip and cards
-  drift/                NEW  the pet in the middle of the screen
-  app/                  Day, Tasks, Wrap up, Settings (was panel/)
+  pet/                  one page for both of the pet's windows: the strip in the notch, and the middle of the screen
+  panel/                the app window; becomes app/ with Day, Tasks, Wrap up, Settings in step 3.4
 src-tauri/src/
   main.rs               picks a role: --fetch, --resident or launcher
   lib.rs                startup, loops, list of commands
@@ -81,6 +80,7 @@ src-tauri/src/
   fetcher.rs, ics.rs    the task fetcher
   rules/
     labels.rs  drift.rs  streaks.rs  quick_add.rs
+    pet.rs              NEW  how the pet looks, what it says, and whether it is in the notch or the middle
     cards.rs            NEW  which card, and when
 extension/              Chrome, with its own ID and host name
 training/               Python, never needed to run the app
@@ -118,10 +118,10 @@ sequenceDiagram
 - **The LaunchAgent file is the "Stay on" setting (A-5).** File present means on. With it off, a double-click runs the app as an ordinary one. Turning it off deletes the file but does not unload the job, because unloading would end the running app; the job is gone at the next login.
 - **Exit codes matter.** Quit ends with code 0, which macOS leaves alone. Anything else is restarted, at most once every 10 s (launchd's default).
 - **Cmd+Q needs its own menu.** Tauri's ready-made Quit item ends the app directly, without the event that could stop it. The app menu therefore gets its own item on Cmd+Q that hides the window (A-6), and a "Quit Pet Agent" without a shortcut (A-4).
-- **Hiding the window gives the keyboard back.** The pet is still a window of the app, so macOS would keep the app in front. `hide_panel` therefore hides the whole app and shows it again without activating it; a pet the user hid stays hidden.
+- **Hiding the window gives the keyboard back.** The pet is still a window of the app, so macOS would keep the app in front. `hide_panel` therefore hides the whole app and shows it again without activating it. The pet's windows are left out of that (`canHide` is off), so they do not blink, and Cmd+H leaves them too.
 - **A panic in any thread ends the app,** because release builds use `panic = "abort"`. That is wanted: macOS restarts it clean.
 - **Crash loop.** A small file, `pet.db.starts`, holds how many starts in a row came within 90 seconds of the one before. At 3, the app starts without the Chrome link and the sync, and the icon says so (A-11). At 10 it shows a message and ends with code 0, so macOS leaves it. The count is made before the windows are, and Quit clears it.
-- **A restart must not take the keyboard.** Each new web view brings its app to the front, so a copy started by launchd is a "prohibited" app until its windows are made.
+- **A restart must not take the keyboard.** A copy started by launchd is a "prohibited" app until the app window is made. The pet's windows come after that, also in the middle of work, and rely on `.focused(false)`: since wry 0.58.3 a web view brings its app to the front only if it is visible and focused.
 
 ## Inside the running app
 
@@ -141,23 +141,24 @@ sequenceDiagram
 
 ### Commands and events
 
-Windows call **commands**; the core sends **events**. Study Pet's commands stay, except `toggle_panel`. Names of new ones are a proposal.
+Windows call **commands**; the core sends **events**. Study Pet's commands stay, except `toggle_panel`. Names of new ones are a proposal unless marked as built.
 
 | New command | For |
 | --- | --- |
-| `place_notch(width, height)` | Sizes the panel to the black shape, returns the real notch size |
+| `place_notch(width, below)` | Sizes the strip's window to the black shape; `below` is counted from the notch down, and 0 and 0 mean at rest. Returns the shape's size and the notch's height (built in step 3.2) |
+| `pet` | How the pet looks now, for a window that has just loaded (built in step 3.2) |
 | `open_task(id)` | Opens a task's page, if it is `https` (built in step 3.1) |
 | `card_state`, `answer_card(id, answer)`, `shrink_card(id)`, `show_cards` | Cards |
-| `open_app` | A click on the resting notch |
+| `open_app` | A click on the notch (built in step 3.2) |
 | `fix_page(span, mode)`, `fixes(delete)` | Learning (L-1, L-2) |
 | `stay_on(set)` | The off switch (A-5) |
 
 | Event | Carries | Status |
 | --- | --- | --- |
-| `drift` | Keeper on or off, ladder step, mode, sound | Study Pet |
-| `streak`, `tasks`, `keeper`, `away` | As in Study Pet | Study Pet |
-| `card` | The open card or none, and how many wait | New; replaces `reminder` |
-| `break` | The break suggestion | Study Pet |
+| `pet` | Pose, headphones, light, words, and notch or middle | Built in step 3.2; replaces `drift`, `reminder`, `break`, `away` and `keeper` |
+| `screens` | Nothing: the screens changed, and the strip asks for its place again | Built in step 3.2 |
+| `streak`, `tasks` | As in Study Pet | Study Pet |
+| `card` | The open card or none, and how many wait | New, step 3.3 |
 
 An event always carries the whole current state, and a window asks for it once when it loads. A missed event can then never leave a window wrong for long.
 
@@ -228,21 +229,24 @@ The same as Study Pet: one fetcher process per source, 2 minutes at most, one tr
 
 ## The notch window
 
-What step 0 showed on the real Mac, and what step 3 must keep:
+What step 0 showed on the real Mac, and what `notch.rs` keeps:
 
 | Rule | Why |
 | --- | --- |
 | A non-activating panel (`tauri-nspanel`) that can never become the key or main window | Clicks must not take the keyboard (N-2) |
 | `.focused(false)` on its web view | Without it, all 10 test clicks took the keyboard; with it, none of 8 did |
+| `.no_activate(true)` on the strip, not on the drift pet | Without it, a start with `--resident` took the keyboard. It makes the app "prohibited" for macOS while the window is made, then puts the old policy back. On the drift pet it would take the keyboard from an open app window |
 | `.accept_first_mouse(true)` | The first click presses the button |
 | The window is exactly as big as the black shape | Clicks beside it reach the app below |
 | Grow the window before the opening animation, shrink it after the closing one | The shape is never cut off |
-| Ask macOS for the notch size | It differs between Macs; with no notch, use 185 × 32 at the top center |
+| Ask macOS for the notch's size and place | They differ between Macs. The screen with a notch is used, also when another one is the main screen. With no notch anywhere, it is the main screen, with 185 × 32 at the top center |
 | Joins all Spaces and full screen | P-1 |
 
-The drift pet is a second panel with the same rules. It is made at step 3 of the ladder and closed when the user is back, or after a minute.
+The drift pet is a second panel with the same rules. It is made at step 3 of the ladder and closed when the user is back, or after a minute. The minute is counted by the clock, so it also ends when no samples come. It sits in the middle of the screen with the keyboard, which may be another one than the notch's. Until step 3.3 it is 264 × 294: a black box with the line, as wide as the pet, so that no clicks are lost beside it.
 
-**Screens change** when a display is plugged in or the lid closes. The notch test only looks when it opens or closes a card. Step 3 must also listen for macOS's screen-change notification.
+**`rules/pet.rs` decides, the page draws.** Every sample, note and reminder goes to one place (`tell` in `notch.rs`), which works out the whole look and sends it only if it changed. It is sent from the main thread, as it is at that moment, so an older look never arrives last. Something new to say brings a hidden pet back, as in Study Pet.
+
+**Screens change** when a display is plugged in or the lid closes. `notch.rs` listens for macOS's notification, moves the drift pet, and has the strip's page ask for its place again.
 
 ## Data
 
@@ -328,6 +332,7 @@ A fix or a new app rule empties `day_total`, so finished days are counted again.
 | Database steps | Upgrade a version 3 file with made-up rows, and compare the rows after |
 | Fetcher | Study Pet's sample feeds and its process test |
 | Classifier | Same answers as Python on the labeled visits; run locally, since the labels are private |
+| Where the pet's windows go, and what it shows | Unit tests with made-up screens, in `notch.rs` and `rules/pet.rs` |
 | Notch: keyboard, Spaces, full screen | By hand, with the step 0 list. The screen-control tool could not click an app like this |
 | Staying on | By hand: restart, forced kill, a night asleep, Quit |
 | CPU and memory | Measured over a full day (A-12) |

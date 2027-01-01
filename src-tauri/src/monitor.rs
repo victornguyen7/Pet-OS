@@ -1,11 +1,11 @@
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::json;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::browser::{idle_secs, nobody_there, paused, GAP_SECS};
 use crate::db::{lock, Db};
-use crate::rules::{drift::{Keeper, Watch}, labels::Thing};
+use crate::rules::{drift::Keeper, labels::Thing};
 use crate::wake::{just_slept, slept_at};
 
 // ---- Front app (C-1, C-3): which app is in front, and for how long ----
@@ -194,9 +194,11 @@ pub(crate) fn audio_time(db: State<Db>, day: Option<String>) -> Result<i64, Stri
 pub(crate) fn start(app: AppHandle) {
     std::thread::spawn(move || {
         let mut keeper = Keeper::default();
-        let mut heard = None; // the drift state and audio the windows last heard
+        let mut last_step = 0; // of the ladder
         loop {
-            crate::tray::refresh(&app); // first, so it follows every sample, also one that ended early
+            // first, so they follow every sample, also one that ended early
+            crate::tray::refresh(&app);
+            crate::notch::refresh(&app);
             std::thread::sleep(std::time::Duration::from_secs(SAMPLE_SECS));
             let now = chrono::Utc::now().timestamp();
             if paused(now) || just_slept(now, slept_at()) {
@@ -232,9 +234,7 @@ pub(crate) fn start(app: AppHandle) {
                     Ok((block, front, url, crate::modes::rule_map(&conn)?, crate::modes::declared(&conn)?, crate::modes::break_after(&conn)?))
                 })
             };
-            // the keeper and its ladder are in rules/drift.rs; the pet hears each change as a "drift"
-            // event, which also carries what its face shows: the mode of what is in front, and whether
-            // audio is on
+            // the keeper and its ladder are in rules/drift.rs; what the pet makes of it is in rules/pet.rs
             let checked = stored.map_err(|e| e.to_string()).and_then(|(block, front, url, rules, declared, after)| {
                 let rules = serde_json::from_value(rules).map_err(|e| e.to_string())?;
                 let declared = serde_json::from_value(json!(declared)).map_err(|e| e.to_string())?;
@@ -244,29 +244,28 @@ pub(crate) fn start(app: AppHandle) {
                     state.rename(crate::modes::site_name(site));
                     // step 4, once as the ladder reaches it, and only if the user opted in: a site can be
                     // blocked, an app cannot
-                    if block && state.step() == 4 && heard.as_ref().is_none_or(|(before, _): &(Watch, bool)| before.step() != 4) {
+                    if block && state.step() == 4 && last_step != 4 {
                         crate::browser::block(site, BLOCK_MIN);
                     }
                 }
                 // the minute loop in lib.rs holds reminders and questions back while the keeper is on
                 crate::modes::KEEPER_ON.store(state.on, std::sync::atomic::Ordering::Relaxed);
-                // said once per run of study or work, then taken off so the windows are not told twice
-                if std::mem::take(&mut state.take_break) {
+                last_step = state.step();
+                // said once per run of study or work
+                if state.take_break {
                     crate::session::play_sound(&app, "Glass");
-                    let _ = app.emit("break", format!("You've been at it for {after} minutes. Take a break?"));
                 }
-                Ok::<_, String>((state, audio))
+                crate::notch::tell(&app, |pet, now| {
+                    if state.take_break {
+                        pet.suggest_break(now, after);
+                    }
+                    pet.sampled(now, state, audio);
+                });
+                Ok::<_, String>(())
             });
             crate::tray::sampled(checked.is_ok(), now);
-            match checked {
-                Ok(now) if heard.as_ref() != Some(&now) => {
-                    let mut state = json!(now.0);
-                    state["audio"] = json!(audio);
-                    let _ = app.emit("drift", state);
-                    heard = Some(now);
-                }
-                Ok(_) => {}
-                Err(e) => eprintln!("app sample failed: {e}"),
+            if let Err(e) = checked {
+                eprintln!("app sample failed: {e}");
             }
         }
     });

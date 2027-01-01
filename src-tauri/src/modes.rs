@@ -1,6 +1,6 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::db::{lock, Db};
 use crate::rules::labels::label_day;
@@ -295,10 +295,9 @@ pub(crate) fn break_after(conn: &Connection) -> rusqlite::Result<i64> {
 }
 
 /// { personality: "gentle" | "sassy" | "roast", block: bool, break_after: minutes }. Pass any to
-/// change it; every window hears the new settings as a "keeper" event.
+/// change it; the pet reads its voice each time it looks for something to say.
 #[tauri::command]
-pub(crate) fn keeper(app: AppHandle, personality: Option<String>, block: Option<bool>, break_after: Option<i64>) -> Result<Value, String> {
-    let db = app.state::<Db>();
+pub(crate) fn keeper(db: State<Db>, personality: Option<String>, block: Option<bool>, break_after: Option<i64>) -> Result<Value, String> {
     let conn = lock(&db.0);
     let set = |key: &str, value: &str| conn.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?1, ?2)", (key, value));
     if let Some(p) = personality.filter(|p| ["gentle", "sassy", "roast"].contains(&p.as_str())) {
@@ -312,11 +311,9 @@ pub(crate) fn keeper(app: AppHandle, personality: Option<String>, block: Option<
         set("break_after_min", &minutes.to_string()).map_err(|e| e.to_string())?;
     }
     let get = |key: &str| crate::db::setting(&conn, key).map_err(|e| e.to_string());
-    let state = json!({
+    Ok(json!({
         "personality": get("personality")?.unwrap_or_else(|| "gentle".into()),
         "block": get("block_drift")?.as_deref() == Some("1"),
         "break_after": self::break_after(&conn).map_err(|e| e.to_string())?,
-    });
-    app.emit("keeper", &state).map_err(|e| e.to_string())?;
-    Ok(state)
+    }))
 }

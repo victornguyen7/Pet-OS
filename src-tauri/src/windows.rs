@@ -12,27 +12,25 @@ pub(crate) fn move_to_active_space(window: &tauri::WebviewWindow) {
     }
 }
 
+/// P-3: a click on the notch. It is also the answer to what the pet was waiting to say.
 #[tauri::command]
-pub(crate) fn toggle_panel(app: AppHandle) -> tauri::Result<()> {
-    let panel = app.get_webview_window("panel").expect("panel window in tauri.conf.json");
-    if panel.is_visible()? {
-        hide_panel(&app)
-    } else {
-        open_panel(&app)
-    }
+pub(crate) fn open_app(app: AppHandle) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    crate::notch::tell(&app, |pet, _| pet.waiting.clear());
+    open_panel(&app)
 }
 
 /// A-6: hides the app window and gives the keyboard back to the app used before.
 pub(crate) fn hide_panel(app: &AppHandle) -> tauri::Result<()> {
     app.get_webview_window("panel").expect("panel window in tauri.conf.json").hide()?;
-    // the pet is still a window of this app, so macOS would keep the app in front and give the pet the keys
+    // the pet is still a window of this app, so macOS would keep the app in front
     #[cfg(target_os = "macos")]
     if let Some(main) = objc2::MainThreadMarker::new() {
         let app = objc2_app_kit::NSApplication::sharedApplication(main);
         // not in front (the close button was clicked from another app): nothing to give back
         if app.isActive() {
             app.hide(None);
-            app.unhideWithoutActivation(); // a pet the user hid stays hidden
+            app.unhideWithoutActivation();
         }
     }
     Ok(())
@@ -46,16 +44,6 @@ pub(crate) fn open_panel(app: &AppHandle) -> tauri::Result<()> {
     panel.unminimize()?; // set_focus does nothing to a minimized window
     panel.show()?;
     panel.set_focus()
-}
-
-/// P-1: hides the pet, or shows it again.
-pub(crate) fn toggle_pet(app: &AppHandle) -> tauri::Result<()> {
-    let pet = app.get_webview_window("pet").expect("pet window in tauri.conf.json");
-    if pet.is_visible()? {
-        pet.hide()
-    } else {
-        pet.show()
-    }
 }
 
 /// Shows a message and waits for the answer: OK, or one of two `buttons`. True only for OK or the first

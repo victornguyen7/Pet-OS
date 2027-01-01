@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Manager, WindowEvent};
 
 mod rules;
 
@@ -25,6 +25,9 @@ mod browser;
 
 #[cfg(target_os = "macos")]
 mod monitor;
+
+#[cfg(target_os = "macos")]
+mod notch;
 
 #[cfg(target_os = "macos")]
 mod tray;
@@ -82,6 +85,7 @@ pub fn run() {
                 let _ = app.run_on_main_thread(move || drop(windows::open_panel(&handle)));
             }
         }))
+        .plugin(tauri_nspanel::init())
         // macOS started it, maybe after a crash: it must not take the keyboard; see also the activation policy
         .activate_ignoring_other_apps(!resident);
     #[allow(unused_mut)]
@@ -89,7 +93,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(Syncing::default())
         .setup(move |app| {
-            // the windows are made by now; see the end of this function
+            // the app window is made by now; see the end of this function
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let dir = data_dir(app.handle())?;
@@ -119,6 +123,11 @@ pub fn run() {
                 eprintln!("stored look-away not read: {e}");
             }
             app.manage(Db(Mutex::new(conn)));
+            // if macOS no longer allows such a window, the menu bar icon still opens the app
+            #[cfg(target_os = "macos")]
+            if let Err(e) = notch::start(app.handle()) {
+                eprintln!("the pet's window failed: {e}");
+            }
             #[cfg(target_os = "macos")]
             wake::start();
             // pages from the Chrome extension; the pet works without them
@@ -143,15 +152,19 @@ pub fn run() {
             let woken = wake::on_wake();
             std::thread::spawn(move || loop {
                 wake::wait(&woken, Duration::from_secs(60));
+                #[cfg(target_os = "macos")]
+                let say = |text: String| notch::tell(&handle, |pet, _| pet.waiting = text);
+                #[cfg(not(target_os = "macos"))]
+                let say = |text: String| eprintln!("{text}");
                 // a task that has become due soon is mentioned by the pet, but never while the keeper
                 // is on: it waits, unmarked, and the first check after the user stops picks it up
                 if !modes::KEEPER_ON.load(std::sync::atomic::Ordering::Relaxed) {
                     let text = take_reminder(&lock(&handle.state::<Db>().0));
                     match text {
-                        Ok(Some(text)) => drop(handle.emit("reminder", text)),
+                        Ok(Some(text)) => say(text),
                         // nothing due: an app or site the pet cannot place is asked about, once each
                         Ok(None) => match modes::question(&handle) {
-                            Ok(Some(text)) => drop(handle.emit("reminder", text)),
+                            Ok(Some(text)) => say(text),
                             Ok(None) => {}
                             Err(e) => eprintln!("mode question failed: {e}"),
                         },
@@ -191,7 +204,10 @@ pub fn run() {
                         let _ = match shortcut.key {
                             #[cfg(unix)]
                             tauri_plugin_global_shortcut::Code::KeyL => browser::toggle_away(app),
-                            _ => windows::toggle_pet(app),
+                            #[cfg(target_os = "macos")]
+                            _ => notch::toggle(app),
+                            #[cfg(not(target_os = "macos"))]
+                            _ => Ok(()),
                         };
                         #[cfg(target_os = "macos")]
                         tray::refresh(app);
@@ -246,7 +262,11 @@ pub fn run() {
             feeds::connect_google,
             feeds::sync_now,
             feeds::list_events,
-            windows::toggle_panel,
+            windows::open_app,
+            #[cfg(target_os = "macos")]
+            notch::pet,
+            #[cfg(target_os = "macos")]
+            notch::place_notch,
             modes::modes_day,
             modes::declared_mode,
             modes::learned,

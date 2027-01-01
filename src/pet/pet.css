@@ -1,60 +1,244 @@
+/* Sizes, colors and times are in docs/design.md */
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
 html,
 body {
-  margin: 0;
   height: 100%;
-  background: transparent;
   overflow: hidden;
+  background: transparent;
   user-select: none;
+  cursor: default;
+  color: #f5f7fb;
+  font: 500 14px/1.35 system-ui;
+  -webkit-font-smoothing: antialiased;
 }
 
-body {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
+/* ---- The black shape in the notch ---- */
+
+.notch #shape {
+  /* the calm light; "urgent" has the warm one */
+  --light: radial-gradient(60% 90% at 30% 105%, #3b6cf0b8, transparent), radial-gradient(60% 90% at 72% 105%, #7a5cf099, transparent);
+  position: absolute;
+  top: 0;
+  left: 50%;
+  translate: -50%;
+  width: var(--rest-w, 281px);
+  height: var(--rest-h, 34px);
+  /* the line along the edge: nothing at the top, white at the bottom */
+  border: 1px solid transparent;
+  border-top: 0;
+  border-radius: 0 0 15px 15px;
+  background: var(--light) padding-box, linear-gradient(#000, #000) padding-box, linear-gradient(transparent, #ffffff3d) border-box, #000 border-box;
+  transition: width 0.22s ease-in, height 0.22s ease-in, border-radius 0.22s;
 }
 
-#bubble {
-  margin: 0;
-  padding: 6px 10px;
-  max-width: 190px;
-  box-sizing: border-box;
-  border-radius: 12px;
-  background: #fff;
-  color: #222;
-  font: 13px/1.3 system-ui;
+.notch #shape.urgent {
+  --light: radial-gradient(60% 90% at 30% 105%, #e0703cb8, transparent), radial-gradient(60% 90% at 72% 105%, #7e4bd699, transparent);
+}
+
+.notch #shape.open {
+  width: var(--open-w);
+  height: var(--open-h);
+  border-radius: 0 0 24px 24px;
+  transition: width 0.35s cubic-bezier(0.2, 1.15, 0.35, 1), height 0.35s cubic-bezier(0.2, 1.15, 0.35, 1), border-radius 0.35s;
+}
+
+.notch #shape.still {
+  transition: none;
+}
+
+/* the shoulders: the shape curves outward where it meets the top of the screen */
+.notch #shape::before,
+.notch #shape::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 10px;
+  height: 10px;
+}
+
+.notch #shape::before {
+  left: -11px; /* 10, and the edge */
+  background: radial-gradient(circle at 0 100%, transparent 9.5px, #000 10px);
+}
+
+.notch #shape::after {
+  right: -11px;
+  background: radial-gradient(circle at 100% 100%, transparent 9.5px, #000 10px);
+}
+
+.notch #pet {
+  position: absolute;
+  left: 7px;
+  top: calc((var(--camera, 32px) - 24px) / 2 + 1px);
+}
+
+#ring {
+  position: absolute;
+  right: 14px;
+  top: calc((var(--camera, 32px) - 17px) / 2 + 1px);
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: conic-gradient(#8db6f7 var(--done, 0%), #fff3 0);
+  mask: radial-gradient(circle, transparent 5.9px, #000 6.2px);
+}
+
+/* below the camera; as wide as it is when open, so it can be measured before */
+.notch #line {
+  position: absolute;
+  top: calc(var(--camera, 32px) + 8px);
+  left: 50%;
+  translate: -50%;
+  width: 252px;
   text-align: center;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  opacity: 0;
+  transition: opacity 0.1s;
 }
 
-/* the slime is a 24 x 16 pixel grid, drawn at 5px a cell */
-#pet {
-  width: 120px;
-  height: 80px;
-  border: 0;
-  /* closed eyes on top; the open-eyed picture sits underneath so it is already loaded for the swap */
-  background: url("./closed.svg"), url("./open.svg");
-  background-size: contain;
+.notch .open #line {
+  opacity: 1;
+  transition: opacity 0.2s 0.15s;
+}
+
+/* the whole strip opens the app */
+#open {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+
+/* ---- In the middle of the screen: 264 x 294, as MIDDLE in notch.rs ---- */
+
+.drift #ring,
+.drift #open {
+  display: none;
+}
+
+.drift #line {
   display: flex;
+  align-items: center;
   justify-content: center;
-  cursor: grab;
-  position: relative;
+  height: 96px;
+  padding: 8px 20px;
+  border-radius: 30px;
+  text-align: center;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  background: radial-gradient(60% 60% at 30% 108%, #e0703c99, transparent), radial-gradient(60% 60% at 72% 108%, #7e4bd68c, transparent), #000;
 }
 
-/* P-2: eyes open only while a focus block runs */
-#pet.watching {
+.drift #pet {
+  --cell: 11px;
+  margin-top: 12px;
+}
+
+/* ---- The slime: a 24 x 16 pixel grid, drawn at --cell a pixel ---- */
+
+#pet {
+  --cell: 1.5px;
+  width: calc(24 * var(--cell));
+  height: calc(16 * var(--cell));
+  /* closed eyes on top; the open-eyed picture sits underneath so it is already loaded for the swap */
+  background: url("./closed.svg") 0 0 / contain, url("./open.svg") 0 0 / contain;
+  transform-origin: bottom;
+  transition: scale 0.4s;
+}
+
+/* P-2: eyes open only while the keeper is on and the pet is watching, or happy that the user came back */
+#pet.watching,
+#pet.nudging,
+#pet.happy {
   background-image: url("./open.svg");
 }
 
-/* Wake-up splash, from the logo design: at launch the slime naps, blinks awake, then settles
-   back to closed eyes, since nothing is being captured yet (P-2) */
+#pet.relaxing {
+  scale: 1 0.72;
+}
+
+#pet::after {
+  content: attr(data-stars);
+  position: absolute;
+  inset: 0;
+  padding-top: calc(10.4 * var(--cell)); /* on the dark patch below the eyes */
+  text-align: center;
+  color: #ffd166;
+  font-size: calc(2.8 * var(--cell));
+  line-height: 1.2;
+  letter-spacing: calc(0.4 * var(--cell));
+}
+
+.drift #pet {
+  position: relative;
+}
+
+/* drawn on the same grid as the slime */
+#headphones {
+  position: absolute;
+  inset: 0;
+  background: url("./headphones.svg") 0 0 / contain;
+  visibility: hidden;
+}
+
+#pet.headphones #headphones {
+  visibility: visible;
+}
+
+/* ---- Motion ---- */
+
+.notch #pet,
+.drift #shape {
+  transition: opacity 0.15s, translate 0.15s, scale 0.4s;
+}
+
+.notch .gone #pet,
+.drift #shape.gone {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* everything fades, nothing moves */
+  .notch #shape,
+  .notch #shape.open,
+  #pet,
+  .notch #pet {
+    transition: opacity 0.15s;
+  }
+
+  .drift #shape {
+    animation: fade 0.15s;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  #pet {
-    transform-origin: bottom;
+  /* out of the notch and into the middle, then home */
+  .notch .gone #pet {
+    translate: 0 12px;
+  }
+
+  .drift #shape {
+    animation: land 0.5s cubic-bezier(0.2, 1.15, 0.35, 1);
+  }
+
+  .drift #shape.gone {
+    translate: 0 -100px;
+    transition: opacity 0.35s, translate 0.35s ease-in;
+  }
+
+  /* at launch the slime naps, blinks awake, then settles back to closed eyes: nothing is watched yet */
+  .notch #pet.waking {
     animation: nap 1.2s steps(4) 2;
   }
 
-  #pet::before {
+  .notch #pet.waking::before {
     content: "";
     position: absolute;
     inset: 0;
@@ -62,11 +246,43 @@ body {
     opacity: 0;
     animation: wake 2.6s step-end;
   }
+
+  /* each of these ends: one that runs on keeps macOS drawing, up to half a processor core */
+  #pet.nudging {
+    animation: rock 1.2s ease-in-out 3;
+  }
+
+  #pet.happy {
+    animation: hop 0.4s ease-in-out 6;
+  }
+
+  /* the music's beat, as it starts */
+  #pet.headphones:not(.nudging, .happy) {
+    animation: bob 0.9s steps(2) 6;
+  }
+
+  /* while it is in the middle; back in the notch it rocks again */
+  .notch .gone #pet {
+    animation: none;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes land {
+  from {
+    opacity: 0;
+    translate: 0 -100px;
+  }
 }
 
 @keyframes nap {
   50% {
-    transform: scale(1, 0.96); /* no widening: the window is exactly as wide as the slime */
+    transform: scale(1, 0.96);
   }
 }
 
@@ -81,61 +297,6 @@ body {
   }
 }
 
-#pet::after {
-  content: attr(data-stars);
-  position: absolute;
-  top: 52px; /* on the dark patch below the eyes */
-  color: #ffd166;
-  font-size: 14px;
-  letter-spacing: 2px;
-}
-
-/* ---- States, set as classes by main.ts. Idle and Watching are the plain slime above. ---- */
-
-/* Relaxing: something Relax is in front and no focus block runs. The slime lies down, eyes shut.
-   `scale`, `rotate` and `translate` are used on their own so they add to each other and to the splash. */
-#pet {
-  transform-origin: bottom;
-  transition: scale 0.4s;
-}
-
-#pet.relaxing {
-  scale: 1 0.72;
-}
-
-/* Headphones: audio is on. Drawn on the same 24 x 16 grid as the slime. */
-#headphones {
-  position: absolute;
-  inset: 0;
-  background: url("./headphones.svg") 0 0 / contain;
-  visibility: hidden;
-}
-
-#pet.headphones #headphones {
-  visibility: visible;
-}
-
-/* Happy: the user came back from drift. Eyes open, whatever the timer says. */
-#pet.happy {
-  background-image: url("./open.svg");
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  /* Nudging: drift has reached the speech bubble. The slime rocks until the user is back. */
-  #pet.nudging {
-    animation: rock 1.2s ease-in-out infinite;
-  }
-
-  #pet.happy {
-    animation: hop 0.4s ease-in-out infinite;
-  }
-
-  /* the music's beat */
-  #pet.headphones:not(.nudging, .happy) {
-    animation: bob 0.9s steps(2) infinite;
-  }
-}
-
 @keyframes rock {
   25% {
     rotate: -4deg;
@@ -147,13 +308,12 @@ body {
 
 @keyframes hop {
   50% {
-    translate: 0 -10px;
+    translate: 0 calc(-2 * var(--cell));
   }
 }
 
 @keyframes bob {
   50% {
-    translate: 0 2px;
+    translate: 0 calc(0.4 * var(--cell));
   }
 }
-

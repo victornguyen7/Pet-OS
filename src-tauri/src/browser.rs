@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::db::{lock, setting, Db};
 use crate::wake::{just_slept, slept_at};
@@ -82,13 +82,15 @@ pub(crate) fn look_away(now: i64) -> i64 {
     until
 }
 
-/// The same, stored for the next start, and the pet hears until when (epoch seconds); 0 means it is watching again.
+/// The same, stored for the next start, and the pet says so.
 pub(crate) fn toggle_away(app: &AppHandle) -> tauri::Result<()> {
     let until = look_away(chrono::Utc::now().timestamp());
     if let Err(e) = save_away(&lock(&app.state::<Db>().0), until) {
         eprintln!("looking away is not stored: {e}"); // it still holds until the app ends
     }
-    app.emit("away", until)
+    #[cfg(target_os = "macos")]
+    crate::notch::tell(app, |pet, now| pet.told_to_look(now, until != 0));
+    Ok(())
 }
 
 pub(crate) fn save_away(conn: &Connection, until: i64) -> rusqlite::Result<()> {
