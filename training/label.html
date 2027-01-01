@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Label visits</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui; }
+  body { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; }
+  progress { width: 100%; }
+  h1 { font-size: 1.5rem; line-height: 1.3; margin: 1.5rem 0 .25rem; overflow-wrap: anywhere; }
+  .around { color: GrayText; overflow-wrap: anywhere; }
+  .around ul { margin: 0 0 1rem; padding-left: 1.2rem; }
+  .keys { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1.5rem 0; }
+  button { font: inherit; padding: .6rem 1rem; cursor: pointer; }
+  button[aria-pressed=true] { outline: 3px solid Highlight; }
+  #error { color: #d33; }
+</style>
+<progress id="bar" aria-label="Visits labeled"></progress>
+<div id="count"></div>
+<main id="visit">
+  <div aria-live="polite">
+    <h1 id="title"></h1>
+    <div><b id="domain"></b></div>
+    <div id="when"></div>
+  </div>
+  <p>What were you doing?</p>
+  <div class="keys">
+    <button data-label="study"><kbd>S</kbd> Study</button>
+    <button data-label="work"><kbd>W</kbd> Work</button>
+    <button data-label="relax"><kbd>R</kbd> Relax</button>
+    <button data-label="life"><kbd>L</kbd> Life</button>
+    <button data-label="skip"><kbd>K</kbd> Skip, can't remember</button>
+  </div>
+  <div class="around">
+    Just before<ul id="before"></ul>
+    Just after<ul id="after"></ul>
+  </div>
+</main>
+<p id="done" hidden>All done. You can close this page.</p>
+<button id="back"><kbd>B</kbd> Back</button>
+<p id="error" role="alert"></p>
+<script>
+  const $ = id => document.getElementById(id);
+  const keys = { s: "study", w: "work", r: "relax", l: "life", k: "skip" };
+  let visits = [], labels = {}, at = 0, busy = false;
+
+  function list(id, names) {
+    $(id).replaceChildren(...(names.length ? names : ["Nothing within 10 minutes"]).map(name => {
+      const li = document.createElement("li");
+      li.textContent = name;
+      return li;
+    }));
+  }
+
+  function draw() {
+    const tally = { study: 0, work: 0, relax: 0, life: 0, skip: 0 };
+    for (const label of Object.values(labels)) tally[label]++;
+    const done = Object.keys(labels).length;
+    $("bar").max = visits.length;
+    $("bar").value = done;
+    $("count").textContent = `${done} of ${visits.length} · Study ${tally.study} · Work ${tally.work} · Relax ${tally.relax} · Life ${tally.life} · Skipped ${tally.skip}`;
+    const v = visits[at];
+    $("visit").hidden = !v;
+    $("done").hidden = !!v;
+    $("back").disabled = at === 0;
+    if (!v) return;
+    $("title").textContent = v.title || "(no title)";
+    $("domain").textContent = v.domain;
+    const secs = v.end - v.start;
+    const when = new Date(v.start * 1000).toLocaleString("en-US", { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    $("when").textContent = `${when} · ${secs < 60 ? `${secs} s` : `${Math.round(secs / 60)} min`} in front`;
+    list("before", v.before);
+    list("after", v.after);
+    for (const b of document.querySelectorAll("[data-label]")) b.setAttribute("aria-pressed", labels[v.id] === b.dataset.label);
+  }
+
+  async function answer(label) {
+    const v = visits[at];
+    if (busy || !v) return;
+    busy = true;
+    try {
+      const r = await fetch("/label", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: v.id, label }) });
+      if (!r.ok) throw new Error(r.status);
+      labels[v.id] = label;
+      do at++; while (visits[at] && labels[visits[at].id]);
+      $("error").textContent = "";
+      draw();
+    } catch {
+      $("error").textContent = "Not saved. Check that label.py is still running, then press the key again.";
+    }
+    busy = false;
+  }
+
+  function back() {
+    if (busy || at === 0) return;
+    at--;
+    draw();
+  }
+
+  document.addEventListener("keydown", e => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return; // Cmd+R is a reload, not Relax
+    const key = e.key.toLowerCase();
+    if (keys[key]) answer(keys[key]);
+    else if (key === "b") back();
+  });
+  for (const b of document.querySelectorAll("[data-label]")) b.onclick = () => answer(b.dataset.label);
+  $("back").onclick = back;
+
+  fetch("/visits").then(r => r.json()).then(data => {
+    ({ visits, labels } = data);
+    at = visits.findIndex(v => !labels[v.id]);
+    if (at < 0) at = visits.length;
+    draw();
+  }).catch(() => { $("error").textContent = "Could not load the visits. Start label.py again, then reload."; });
+</script>
+</html>

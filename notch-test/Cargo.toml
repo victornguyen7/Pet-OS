@@ -1,0 +1,15 @@
+[package]
+name = "notch-test"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api"] }
+tauri-nspanel = "2.1"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSWorkspace", "NSRunningApplication", "NSScreen"] }
+objc2-foundation = "0.3"

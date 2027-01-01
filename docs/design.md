@@ -1,0 +1,150 @@
+# Pet Agent: Design
+
+Dec 31, 2026 · agreed look for the first version · behavior is in `spec.md`
+
+**Drawings:** [Pet Agent: notch vision](https://www.figma.com/design/ih8OBcGcERbORBgTwmmcjz) in Figma. The page "Notch vision" is current and has a clickable demo; start at the frame "1 Resting". The page "First look (old)" is history. If this file and Figma disagree, this file wins.
+
+## The idea
+
+A pet that lives in your notch, keeps you focused, and makes sure nothing due slips by.
+
+- **Quiet first.** At rest it is a small black strip. It never sits on something you want to click.
+- **One thing at a time.** A card asks one question or makes one reminder, with one main button.
+- **Color is light, not paint.** Everything is black. The only color comes from a soft light along the lower edge, and it has a meaning.
+- **Still a pet.** The pixel slime from Study Pet stays the only playful thing on screen, so everything around it can be plain.
+
+## Color
+
+### Surfaces and text
+
+| Name | Value | Used for |
+| --- | --- | --- |
+| Black | `#000000` | Notch, cards, app window. Pure black, so it joins the camera |
+| Section | white at 6.5% | Boxes inside the app |
+| Control | white at 12% | Second buttons, labels |
+| Picked | white at 20%, 1 px white border at 55% | The pet's best guess |
+| Divider | white at 10% | Lines between rows |
+| Text | `#F5F7FB` | Titles, numbers, button text |
+| Text, second rows | `#D9DFEA` | Less urgent tasks |
+| Text, quiet | `#9AA6BA` | Dates, notes, section titles |
+| Text, due | `#F2BE78` | Anything due today |
+| Main button | `#F3F6FC` with `#0A0E17` text | One per card |
+
+### Light
+
+Two soft ovals centered just below the lower edge: the first left of the middle, the second to the right. Each fades from the strength below to nothing.
+
+| Light | First | Second | Meaning |
+| --- | --- | --- | --- |
+| Calm | `#3B6CF0` at 66% | `#7A5CF0` at 50% | Resting, asking, welcoming back |
+| Needs you | `#E0703C` at 60% | `#7E4BD6` at 55% | Something is due, a drift, a card is waiting |
+
+The resting strip uses 72% and 60%, because it is so thin. The light never carries meaning alone: the text always says it too.
+
+### Modes
+
+| Mode | On black |
+| --- | --- |
+| Study | `#6FA5F5` |
+| Work | `#F08A5D` |
+| Relax | `#4CC596` |
+| Life | `#B794E8` |
+| Unknown | `#5C6577` |
+
+Always shown with the mode's name. Private has no color yet; it needs one before the app is built.
+
+## Type
+
+Inter, shipped with the app so that it works offline. Numbers that change use figures of equal width.
+
+| Use | Size and weight |
+| --- | --- |
+| Big number in the app | 36 semibold |
+| Day title | 28 semibold |
+| Time left on a card | 26 medium |
+| Card title | 21 semibold; 19 for a page's name |
+| Buttons, rows, notes | 14; main button semibold, others medium |
+| Text beside the camera | 13 medium |
+| Timeline hours | 12 |
+
+## Notch shape
+
+Sizes are in points, measured on the author's 14-inch MacBook Pro (screen 1512 wide, notch 32 high). The app must ask macOS for the real notch size, not use these numbers.
+
+| State | Width | Height | Lower corners |
+| --- | --- | --- | --- |
+| Resting, waiting | 281: the notch and 48 on each side | 34 | 15 |
+| Page label | 560 | 186 | 32 |
+| Tasks left | 560 | 252, for three tasks | 32 |
+| Welcome back | 300 | 82 | 24 |
+| Drift card, in the middle of the screen | 420 | 156 | 30 on all four |
+
+- **Shoulders:** where the shape meets the top of the screen it curves outward, 10 on each side, in addition to the widths above.
+- **Edge:** a 1 px line inside the shape, from nothing at the top to white at 24% at the bottom.
+- **Shadow:** open cards only: 18 down, 44 blur, black at 34%.
+- **Behind the camera:** nothing is drawn in the middle of the top 32 points.
+
+## Pet
+
+The slime is a 24 by 16 pixel grid, from Study Pet's `open.svg`, `closed.svg` and `headphones.svg`. Draw it only at 1.5, 3 or 11 times that size, so its pixels stay sharp.
+
+| Where | Size |
+| --- | --- |
+| Notch, and the top of every card | 36 × 24 |
+| App, streak box | 72 × 48 |
+| Middle of the screen | 264 × 176 |
+
+## Cards
+
+Content is 24 from the sides. The first row is beside the camera: the pet on the left, a few words on the right.
+
+| Card | Beside the camera | Body | Buttons |
+| --- | --- | --- | --- |
+| Tasks left | "3 tasks left" | The most urgent task large, when it is due, and the time left on the right; the others below a line | **Start Homework 5**, Remind me at 8 PM |
+| Page label | "What is this page for?" | The page's name, the site, and the guess in words: "Looks like work to me." | Work, Study, Relax, Life, all the same width |
+| Drift | No strip; the card floats above the pet | "5 minutes on YouTube", then what is due | **Back to Homework 5**, I'm on a break |
+| Welcome back | The pet and "Nice, you're back." below the camera | | None |
+| Waiting | The pet, then an amber dot and the number waiting | | The whole strip brings the card back |
+| Resting | The pet, then a ring that fills toward the daily goal | | The whole strip opens the app |
+
+Buttons are 36 high, mode labels 40, with 8 between them.
+
+**Not drawn yet:** due soon, "Did you submit it?", the small card after 2 minutes of drift, the glance, headphones, looking away, and what a trouble state looks like. They follow the rules above.
+
+## App window
+
+1180 × 685, corners 20, black with the calm light. Views at the top: Day, Tasks, Wrap up, Settings. Only Day is drawn.
+
+**Day,** two columns, 720 and 380 wide with 16 between:
+
+| Left | Right |
+| --- | --- |
+| "4h 30m of study and work", the bar of modes and its key | Streak, with the pet |
+| Timeline of the day | Left to do |
+| Apps and sites, in two columns | Pages to label |
+
+**Light version: maybe later, not now.** The app could be light, or follow the Mac's setting. The frame "7 The app" is a light drawing in an earlier style, kept for that day. The notch and cards stay black either way, to match the camera.
+
+## Motion
+
+| Moment | Movement | Time |
+| --- | --- | --- |
+| A card opens | The strip grows down and out from the notch; the content fades in after it | 350 ms, soft spring |
+| A card closes or shrinks | The content fades, then the shape goes back up | 220 ms |
+| Drift | The pet hops from the notch to the middle | 500 ms |
+| Back | The pet hops home | 350 ms |
+
+A new event can interrupt any movement, and buttons work before it ends. With Reduce Motion on, everything fades for 150 ms and the pet does not hop. These times are a starting point, to be tuned in the real app.
+
+## Words
+
+- Say the thing first: "STAT 310 Homework 5", then "Due tonight at 11:59 PM".
+- Buttons say what happens: "Start Homework 5", not "OK".
+- A guess sounds like a guess: "Looks like work to me."
+- Never about the user's worth, intelligence or appearance. The voices Gentle, Sassy and Roast stay, and change only the drift and welcome lines.
+
+## Accessibility
+
+- Every button has a name for VoiceOver and can be reached in the app without the notch.
+- Color is always paired with words.
+- Text contrast on black: quiet text 8.5 to 1, due text 12.4 to 1. The hardest case, white on a second button over the brightest warm light, is about 5.1 to 1. The target is at least 4.5 to 1.
