@@ -24,7 +24,7 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | 2a | Menu bar icon, no Dock icon, Quit and Cmd+Q; issues 7 to 11 | Done, tested by other agents; hand checks wait for the user |
 | 2b | Login item, restart after a crash, one copy, off switch | Done, tested by a second agent; install waits for 2c and issues 17 and 19 |
 | 2c | Wake, stored look-away, parts recover alone; issues 17 to 19 | Done, tested by a second agent; install and hand checks wait for the user |
-| 3.1 | Life mode, new site lists, tables for cards, task addresses; issues 22 and 23 | In progress |
+| 3.1 | Life mode, new site lists, tables for cards, task addresses; issue 23 | Paused before any code was written; start here |
 | 3.2 | Tauri update, the notch strip and the drift pet | Not started |
 | 3.3 | The cards | Not started |
 | 3.4 | The black app window | Not started |
@@ -181,3 +181,4 @@ The names must end in `petagent`: `com.hiennguyen.pet` is Study Pet. In Keychain
   - **How:** a copy of the app with its own identity, home folder and stand-ins for the Keychain, the messages and `launchctl`, and macOS's two notifications posted inside it.
   - **Seen in it:** five wakes at once gave two syncs, one after the other. Wakes and "Sync now" during a hanging download waited their turn. A process that hangs or crashes ran exactly twice, an error answer once. Quit during a hang took under a second. Look-away held over a forced kill, ended on time, and noted nothing, also after a wake. The tenth quick start ended with code 0, and the next one counted from 1.
   - **Not checked:** a real sleep and login, the messages and the icon by eye, real keys, the Chrome link and a page during look-away (only read in the code), signing, and a release build.
+- **Dec 31, 2026 · lead:** paused at the user's request. Steps 0 to 2c are done, tested and pushed. Step 3.1 had only been read up on, so the code is exactly the tested step 2c. Next: build 3.1, test it with another agent, then 3.2. The app in `release/` waits for the user to install it and do the hand checks.
