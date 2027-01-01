@@ -24,7 +24,10 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | 2a | Menu bar icon, no Dock icon, Quit and Cmd+Q; issues 7 to 11 | Done, tested by other agents; hand checks wait for the user |
 | 2b | Login item, restart after a crash, one copy, off switch | Done, tested by a second agent; install waits for 2c and issues 17 and 19 |
 | 2c | Wake, stored look-away, parts recover alone; issues 17 to 19 | Done, tested by a second agent; install and hand checks wait for the user |
-| 3 | Notch, cards, Life, task addresses, black app | Not started |
+| 3.1 | Life mode, new site lists, tables for cards, task addresses; issues 22 and 23 | In progress |
+| 3.2 | Tauri update, the notch strip and the drift pet | Not started |
+| 3.3 | The cards | Not started |
+| 3.4 | The black app window | Not started |
 | 3b | Classifier and fixes | Not started |
 | 4 | Move the history, measure a day | Not started |
 | 4b | Retraining from fixes | Waits for a few weeks of fixes |
