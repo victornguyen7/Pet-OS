@@ -23,3 +23,6 @@ ext.sock
 chrome-host.sh
 
 .DS_Store
+
+# the file Google gives for a sign-in client, under its download name
+client_secret*.json
