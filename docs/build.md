@@ -28,7 +28,7 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | 3.2 | Tauri update, the notch strip and the drift pet | Done, tested by a second agent, fixes retested by a third; hand checks wait for the user |
 | 3.3 | The cards | Done, tested by a second agent, fixes retested by a third; hand checks wait for the user |
 | 3.4 | The black app window; issues 41 to 44 | Done, tested by a second agent; hand checks wait for the user |
-| 3b | Classifier and fixes | Not started |
+| 3b | Classifier and fixes; issues 45 to 47 | In progress |
 | 4 | Move the history, measure a day | Not started |
 | 4b | Retraining from fixes | Waits for a few weeks of fixes |
 | 5 | Agent | Dropped: the user's own classifier is the only model |

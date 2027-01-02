@@ -59,7 +59,7 @@ Always shown with the mode's name: unknown is only 3.2 to 1 on a section, and le
 
 ## Type
 
-Inter, shipped with the app so that it works offline.css` is the one place that names it. Numbers that change use figures of equal width.
+Inter, shipped with the app so that it works offline. `src/font.css` is the one place that names it. Numbers that change use figures of equal width.
 
 | Use | Size and weight |
 | --- | --- |
