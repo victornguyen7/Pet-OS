@@ -48,10 +48,11 @@ fn overdue(t: &Task) -> bool {
 }
 
 /// The card's tasks: what is still due today, the most urgent first, then what is overdue, the newest first. So
-/// today's work is never behind old tasks, and the oldest end up in "+4 more".
+/// today's work is never behind old tasks, and the oldest end up in "+4 more". Without tasks that are gone from
+/// their source: they stay in the app's list, and would be here every day until the user ticks them.
 fn tasks_left(tasks: &[Task], today: NaiveDate) -> Vec<&Task> {
     let today = today.to_string();
-    let mut left: Vec<&Task> = tasks.iter().filter(|t| !t.done && t.due.as_ref().is_some_and(|due| *due <= today)).collect();
+    let mut left: Vec<&Task> = tasks.iter().filter(|t| !t.done && !t.removed && t.due.as_ref().is_some_and(|due| *due <= today)).collect();
     left.sort_by(|a, b| {
         let minutes = |t: &Task| t.left_min.unwrap_or(0.0).abs();
         overdue(a).cmp(&overdue(b)).then(minutes(a).total_cmp(&minutes(b)))
@@ -365,6 +366,11 @@ pub(crate) mod tests {
         assert_eq!(reasons(&[undated, task(2, "Later", "2027-01-05", None, now)], now, Some(0)), []);
         let done = |t| Task { done: true, ..t };
         assert_eq!(reasons(&[done(task(1, "Essay", "2027-01-04", None, now)), done(task(3, "Missed", "2027-01-03", None, now))], now, Some(0)), []);
+        // gone from its source: not a reason, and not in the count
+        let gone = |t| Task { removed: true, ..t };
+        assert_eq!(reasons(&[gone(task(1, "Essay", "2027-01-04", None, now)), gone(task(3, "Missed", "2027-01-03", None, now))], now, Some(0)), []);
+        let both = [gone(task(1, "Essay", "2027-01-04", None, now)), task(3, "Missed", "2027-01-03", None, now)];
+        assert_eq!(task_card(9, Kind::Tasks, None, &both, now).map(|card| (card.top, card.title)), Some(("1 task left".into(), "Missed".into())));
         // its time is past, but it is not done
         assert_eq!(keys(&reasons(&[task(2, "Quiz", "2027-01-04", Some("10:00"), now)], now, None)), [("tasks:2027-01-04:evening", true)]);
     }

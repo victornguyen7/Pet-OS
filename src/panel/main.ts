@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { answerCard, type Card } from "../card";
 import { onStreak, type StreakState } from "../streak";
+import { axis, type Span } from "./timeline";
 
 // Mirrors streak_input() in src-tauri/src/db.rs
 type Day = {
@@ -55,6 +56,25 @@ function el(tag: string, text = "", className = "") {
   return e;
 }
 
+/** A button that is the same one after its list is drawn again, by `key`. */
+function keyed(key: string, text: string, click: () => unknown, className = "") {
+  const b = el("button", text, className) as HTMLButtonElement;
+  b.dataset.key = key;
+  b.onclick = click;
+  return b;
+}
+
+/** Draws a list again. The keyboard focus stays on its button, or in the list (or the view) if that is gone. */
+function redraw(list: HTMLElement, rows: HTMLElement[]) {
+  const had = document.activeElement;
+  const inside = had instanceof HTMLElement && list.contains(had);
+  list.replaceChildren(...rows);
+  if (!inside) return;
+  const same = [...list.querySelectorAll<HTMLElement>("[data-key]")].find((e) => e.dataset.key === had.dataset.key);
+  list.tabIndex = -1;
+  (same ?? (list.checkVisibility() ? list : list.closest("main")))?.focus({ preventScroll: true });
+}
+
 /** Runs a backend call and shows its error, if any, in the panel. */
 async function run(call: () => Promise<unknown>) {
   try {
@@ -68,21 +88,25 @@ async function run(call: () => Promise<unknown>) {
 function duration(minutes: number) {
   if (minutes < 1) return "under 1 min";
   const m = Math.floor(minutes);
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+  return [m >= 60 && `${Math.floor(m / 60)} h`, m % 60 && `${m % 60} min`].filter(Boolean).join(" ");
 }
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const capital = (word: string) => word[0].toUpperCase() + word.slice(1);
+const dayName = (date: string) =>
+  // noon avoids daylight-saving edges
+  new Date(`${date}T12:00:00`).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
 
 // ---- view switcher ----
 
 const views = [...document.querySelectorAll<HTMLButtonElement>("nav button")];
-for (const button of views)
-  button.onclick = () => {
-    for (const b of views) {
-      if (b === button) b.setAttribute("aria-current", "page");
-      else b.removeAttribute("aria-current");
-      $(b.dataset.view!).hidden = b !== button;
-    }
-  };
+function show(view: string) {
+  for (const b of views) {
+    if (b.dataset.view === view) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+    $(b.dataset.view!).hidden = b.dataset.view !== view;
+  }
+}
+for (const button of views) button.onclick = () => show(button.dataset.view!);
 
 // ---- tasks: quick add, then a checkbox and a delete button per task ----
 
@@ -97,82 +121,102 @@ for (const button of filters)
     run(loadTasks);
   };
 
+/** When a task is due, in words, and how urgent that is (panel.css). */
+function dueText(t: Task): [text: string, className: string] {
+  if (!t.due) return ["", ""];
+  const today = new Date().toLocaleDateString("en-CA"); // "YYYY-MM-DD"
+  const day =
+    t.due === today
+      ? "today"
+      : // noon avoids daylight-saving edges
+        new Date(`${t.due}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  if (!t.done && t.left_min !== null && t.left_min <= 0) return [`Overdue: was due ${day}`, "late"];
+  return [`Due ${day}`, t.due === today && !t.done ? "due" : ""];
+}
+
+const LEFT_SHOWN = 5;
+/** Day's short list: like the "Tasks left" card, today's first, then overdue, the newest first; then undated ones. */
+function showLeft(tasks: Task[]) {
+  const rank = (t: Task) => (t.left_min === null ? 2 : t.left_min <= 0 ? 1 : 0);
+  const left = tasks
+    .filter((t) => !t.done && !t.removed)
+    .sort((a, b) => rank(a) - rank(b) || Math.abs(a.left_min ?? 0) - Math.abs(b.left_min ?? 0));
+  const rows = left.slice(0, LEFT_SHOWN).map((t) => {
+    const li = el("li");
+    const open = keyed(String(t.id), "", () => run(() => showTask(t.id)));
+    open.append(el("span", t.title), el("span", ...dueText(t)));
+    li.append(open);
+    return li;
+  });
+  if (left.length > LEFT_SHOWN) {
+    const li = el("li");
+    li.append(keyed("more", `+${left.length - LEFT_SHOWN} more`, () => show("tasks")));
+    rows.push(li);
+  }
+  redraw($("left"), rows.length ? rows : [el("li", "Nothing left for today.", "empty")]);
+}
+
 async function loadTasks() {
   const all = await invoke<Task[]>("list_tasks");
-  const today = new Date().toLocaleDateString("en-CA"); // "YYYY-MM-DD"
+  const now = new Date().toLocaleDateString("en-CA"); // "YYYY-MM-DD"
   // Today: due today or overdue, undated, and the ones checked off today (list_tasks returns no older done ones)
-  const tasks = filter === "all" ? all : all.filter((t) => t.done || t.due === null || t.due <= today);
-  $("tasks").replaceChildren(
-    ...tasks.map((t) => {
-      const li = el("li", "", t.done ? "done" : "");
-      li.id = `task-${t.id}`;
-      const label = el("label");
-      const box = el("input") as HTMLInputElement;
-      box.type = "checkbox";
-      box.checked = t.done;
-      box.onchange = () =>
-        run(async () => {
-          await invoke("set_task_done", { id: t.id, done: box.checked });
-          await loadTasks();
-        });
-      label.append(box, el("span", t.title));
+  const today = all.filter((t) => t.done || t.due === null || t.due <= now);
+  showLeft(today);
+  const tasks = filter === "all" ? all : today;
+  const rows = tasks.map((t) => {
+    const li = el("li", "", t.done ? "task done" : "task");
+    li.id = `task-${t.id}`;
+    const label = el("label");
+    const box = el("input") as HTMLInputElement;
+    box.type = "checkbox";
+    box.dataset.key = `${t.id}:done`;
+    box.checked = t.done;
+    const done = (on: boolean) =>
+      run(async () => {
+        await invoke("set_task_done", { id: t.id, done: on });
+        await loadTasks();
+      });
+    box.onchange = () => done(box.checked);
+    const [due, urgency] = dueText(t);
+    const details = [t.course, due, t.estimate_min && duration(t.estimate_min), t.removed && t.source && `removed from ${sourceNames[t.source]}`];
+    const text = el("span", t.title);
+    text.append(el("small", details.filter(Boolean).join(" · "), urgency || "quiet"));
+    label.append(box, text);
 
-      const late = !t.done && t.left_min !== null && t.left_min <= 0;
-      const due =
-        t.due &&
-        (t.due === today
-          ? "today"
-          : // noon avoids daylight-saving edges
-            new Date(`${t.due}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }));
-      const details = [
-        t.course,
-        due && `${late ? "Overdue: was due" : "due"} ${due}`,
-        t.estimate_min && duration(t.estimate_min),
-        t.removed && t.source && `removed from ${sourceNames[t.source]}`,
-      ];
-      const extras: HTMLElement[] = [];
-      if (t.soon) extras.push(el("span", "start soon", "soon"));
-      if (t.ask_submitted) {
-        // stands in for Canvas submission status, which the feed does not carry
-        const yes = el("button", "Did you submit it? Yes", "merge");
-        yes.setAttribute("aria-label", `Yes, ${t.title} was submitted: check it off`);
-        yes.onclick = () =>
-          run(async () => {
-            await invoke("set_task_done", { id: t.id, done: true });
-            await loadTasks();
-          });
-        extras.push(yes);
-      }
-      if (t.page) {
-        const open = el("button", "Open", "open");
-        open.setAttribute("aria-label", `Open the page of ${t.title}`);
-        open.onclick = () => run(() => invoke("open_task", { id: t.id }));
-        extras.push(open);
-      }
-      const same = t.same_as;
-      if (same) {
-        // only a suggestion: the two become one task when the user says so
-        const merge = el("button", `Same as “${same.title}” from ${sourceNames[same.source]}? Merge`, "merge");
-        merge.onclick = () =>
-          run(async () => {
-            await invoke("merge_task", { typed: t.id, imported: same.id });
-            await loadTasks();
-          });
-        extras.push(merge);
-      }
-      const remove = el("button", "×");
-      remove.setAttribute("aria-label", `Delete task ${t.title}`);
-      remove.onclick = () =>
+    const extras = el("span", "", "row");
+    const add = (name: string, label: string, text: string, click: () => unknown) => {
+      const b = keyed(`${t.id}:${name}`, text, click);
+      b.setAttribute("aria-label", label);
+      extras.append(b);
+    };
+    if (t.soon) extras.append(el("span", "start soon", "soon"));
+    // stands in for Canvas submission status, which the feed does not carry
+    if (t.ask_submitted) add("yes", `Did you submit it? Yes, ${t.title} was submitted: check it off`, "Did you submit it? Yes", () => done(true));
+    if (t.page) add("open", `Open the page of ${t.title}`, "Open", () => run(() => invoke("open_task", { id: t.id })));
+    const same = t.same_as;
+    if (same) {
+      // only a suggestion: the two become one task when the user says so
+      const words = `Same as “${same.title}” from ${sourceNames[same.source]}? Merge`;
+      add("merge", words, words, () =>
         run(async () => {
-          await invoke("delete_task", { id: t.id });
+          await invoke("merge_task", { typed: t.id, imported: same.id });
           await loadTasks();
-        });
-      li.append(label, el("span", details.filter(Boolean).join(" · "), late ? "late" : "muted"), ...extras, remove);
-      return li;
-    }),
+        }),
+      );
+    }
+    add("delete", `Delete task ${t.title}`, "×", () =>
+      run(async () => {
+        await invoke("delete_task", { id: t.id });
+        await loadTasks();
+      }),
+    );
+    li.append(label, extras);
+    return li;
+  });
+  redraw(
+    $("task-list"),
+    rows.length ? rows : [el("li", all.length ? "Nothing for today. The rest is under All." : "No tasks yet. Type one above.", "empty")],
   );
-  if (!tasks.length)
-    $("tasks").append(el("li", all.length ? "Nothing for today. The rest is under All." : "No tasks yet. Type one above.", "empty"));
 }
 
 $<HTMLFormElement>("add-task").onsubmit = (e) => {
@@ -184,13 +228,13 @@ $<HTMLFormElement>("add-task").onsubmit = (e) => {
   });
 };
 
-/** Fills a list, unless it already shows just this: a button in it then keeps the keyboard focus. */
+/** Draws a list again, unless it already shows just this. */
 const shown: Record<string, string> = {};
 function fill(list: string, data: unknown, rows: () => HTMLElement[]) {
   const now = JSON.stringify(data);
   if (shown[list] === now) return;
   shown[list] = now;
-  $(list).replaceChildren(...rows());
+  redraw($(list), rows());
 }
 
 // N-6: every button of the cards in the notch is here too. Page labels are in the list of loadAsks
@@ -206,17 +250,21 @@ async function loadCards() {
     cards.map((c) => {
       const li = el("li");
       const buttons = el("span", "", "row");
-      for (const { answer, text } of c.buttons) {
-        const b = el("button", text);
+      for (const [i, { answer, text }] of c.buttons.entries()) {
+        const main = i === 0 && c.buttons.length > 1;
+        const b = keyed(`${c.id}:${answer}`, text, () => run(() => answerCard(c, answer).finally(loadCards)), main ? "main" : "");
         b.setAttribute("aria-label", `${text}: ${c.title}`);
-        b.onclick = () => run(() => answerCard(c, answer).finally(loadCards));
         buttons.append(b);
       }
-      const text = el("span", [c.title, c.sub].join(" · "));
-      if (c.kind === "tasks") {
-        const line = (name: string, due: string, late: boolean) => el("div", [name, due].filter(Boolean).join(" · "), late ? "late" : "");
-        text.replaceChildren(el("div", c.top), line(c.title, c.sub, c.late), ...c.rows.map((row) => line(...row)));
-      }
+      const text = el("div", "", "what");
+      const line = (name: string, due: string, late: boolean) => {
+        const p = el("p", due && name ? `${name} · ` : name);
+        p.append(el("span", due, late ? "late" : "due"));
+        return p;
+      };
+      text.append(el("strong", c.title), el("p", c.sub, c.late ? "late" : c.kind === "due" || c.kind === "tasks" ? "due" : "quiet"));
+      if (c.kind === "tasks") text.append(...c.rows.map((row) => line(...row)));
+      if (c.kind === "submitted" || c.kind === "tasks") text.prepend(el("p", c.top, "quiet"));
       li.append(text, buttons);
       return li;
     }),
@@ -226,7 +274,7 @@ async function loadCards() {
 
 // "Start" on a card, for a task without a page: shows it in the list
 async function showTask(id: number) {
-  views[0].click();
+  show("tasks");
   filters[1].click(); // All: it may be due on another day
   await loadTasks();
   $(`task-${id}`)?.scrollIntoView({ block: "center" });
@@ -235,11 +283,11 @@ async function showTask(id: number) {
 
 // ---- imports: today's calendar events, and the feed addresses in Settings ----
 
-const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { timeStyle: "short" });
+const clock = (at: string | number) => new Date(at).toLocaleTimeString([], { timeStyle: "short" });
 
 async function loadEvents() {
   const events = await invoke<CalendarEvent[]>("list_events");
-  $("schedule").hidden = !events.length;
+  if (!events.length) return $("events").replaceChildren(el("li", "Nothing on the calendar today.", "empty"));
   $("events").replaceChildren(
     ...events.map((e) => {
       const li = el("li");
@@ -287,8 +335,9 @@ async function loadFeeds() {
   // a sync can finish while an address is being typed; redrawing would wipe it
   if ($("feeds").querySelector<HTMLInputElement>("input[type=password]:focus, input[type=password]:not(:placeholder-shown)")) return;
   const feeds = await invoke<Feed[]>("feeds");
-  $("feeds").replaceChildren(
-    ...feeds.map((f) => {
+  redraw(
+    $("feeds"),
+    feeds.map((f) => {
       const name = sourceNames[f.source];
       const form = el("form", "", "feed") as HTMLFormElement;
       const input = el("input") as HTMLInputElement;
@@ -303,10 +352,12 @@ async function loadFeeds() {
             ? "Saved. Paste a new address to replace it"
             : "Paste the feed address";
       input.setAttribute("aria-label", `${name} feed address`);
-      const status = el("p", feedStatus(f), f.status?.error ? "late" : "muted");
+      const status = el("p", feedStatus(f), f.status?.error ? "late" : "quiet");
+      const saveButton = el("button", "Save");
+      saveButton.dataset.key = `${f.source}:save`;
       const save = (command: string, args: object) => {
         input.value = "";
-        input.blur();
+        if (document.activeElement === input) saveButton.focus(); // loadFeeds leaves a field that is being typed in alone
         status.textContent = "Syncing…";
         run(() => invoke(command, { source: f.source, ...args }).finally(loadFeeds));
       };
@@ -324,30 +375,24 @@ async function loadFeeds() {
         const file = picker.files?.[0];
         if (file) run(async () => save("set_feed_file", { ics: await file.text() }));
       };
-      const upload = el("button", "Upload .ics") as HTMLButtonElement;
-      upload.type = "button";
-      upload.setAttribute("aria-label", `Upload an .ics file for ${name}`);
-      upload.onclick = () => picker.click();
+      const button = (text: string, click: () => unknown) => {
+        const b = keyed(`${f.source}:${text}`, text, click);
+        b.type = "button";
+        b.setAttribute("aria-label", `${text}: ${name}`);
+        row.append(b);
+      };
       const row = el("div", "", "row");
-      row.append(input, el("button", "Save"), upload, picker);
+      row.append(input, saveButton, picker);
+      button("Upload .ics", () => picker.click());
       if (f.source === "google") {
         // the fetcher opens the browser and waits for the sign-in to finish there
-        const signIn = el("button", f.account ? "Sign in again" : "Sign in with Google") as HTMLButtonElement;
-        signIn.type = "button";
-        signIn.onclick = () => {
+        button(f.account ? "Sign in again" : "Sign in with Google", () => {
           status.textContent = "Waiting for the sign-in in your browser…";
           run(() => invoke("connect_google").finally(loadFeeds));
-        };
-        row.append(signIn);
+        });
       }
-      if (f.set) {
-        const remove = el("button", "Disconnect") as HTMLButtonElement;
-        remove.type = "button";
-        remove.setAttribute("aria-label", `Disconnect ${name}`);
-        remove.onclick = () => set("");
-        row.append(remove);
-      }
-      form.append(el("label", name), row, status);
+      if (f.set) button("Disconnect", () => set(""));
+      form.append(el("h3", name), row, status);
       return form;
     }),
   );
@@ -361,7 +406,7 @@ function showSyncResult(feeds: Feed[]) {
   const failed = connected.filter((f) => f.status?.error).map((f) => sourceNames[f.source]);
   const latest = connected.map((f) => f.status?.at ?? "").sort().at(-1);
   const result = $("sync-result");
-  result.className = failed.length ? "late" : connected.length ? "ok" : "muted";
+  result.className = failed.length ? "late" : connected.length ? "ok" : "quiet";
   result.textContent = failed.length
     ? `${failed.join(" and ")} did not sync. See above.`
     : latest
@@ -377,7 +422,7 @@ async function refreshSyncResult() {
 syncButton.onclick = () =>
   run(async () => {
     const result = $("sync-result");
-    result.className = "muted";
+    result.className = "quiet";
     result.textContent = "Syncing…";
     syncButton.disabled = true;
     try {
@@ -396,12 +441,14 @@ syncButton.onclick = () =>
 async function loadCourses() {
   const courses = await invoke<Course[]>("list_courses");
   $("courses").hidden = !courses.length;
-  $("course-list").replaceChildren(
-    ...courses.map((c) => {
+  redraw(
+    $("course-list"),
+    courses.map((c) => {
       const li = el("li");
-      const label = el("label");
+      const label = el("label", "", "tick");
       const box = el("input") as HTMLInputElement;
       box.type = "checkbox";
+      box.dataset.key = c.course;
       box.checked = !c.hidden;
       box.onchange = () =>
         run(async () => {
@@ -409,7 +456,7 @@ async function loadCourses() {
           await Promise.all([loadTasks(), loadCourses()]);
         });
       label.append(box, el("span", c.course));
-      li.append(label, el("span", plural(c.open, "open assignment"), "muted"));
+      li.append(label, el("span", plural(c.open, "open assignment"), "quiet"));
       return li;
     }),
   );
@@ -450,16 +497,14 @@ run(loadMode);
 type Rule = { key: string; name: string; mode: string };
 const MODES = ["study", "work", "relax", "life", "private"];
 function showLearned(rules: Rule[]) {
-  $("learned").replaceChildren(
-    ...rules.map((r) => {
-      const li = el("li");
-      const forget = el("button", "Forget");
-      forget.onclick = () => run(async () => showLearned(await invoke<Rule[]>("learned", { key: r.key, mode: "" })));
-      li.append(el("span", `${r.name}: ${r.mode}`), forget);
-      return li;
-    }),
-  );
-  if (!rules.length) $("learned").append(el("li", "Nothing yet.", "empty"));
+  const rows = rules.map((r) => {
+    const li = el("li");
+    const forget = keyed(r.key, "Forget", () => run(async () => showLearned(await invoke<Rule[]>("learned", { key: r.key, mode: "" }))));
+    forget.setAttribute("aria-label", `Forget: ${r.name} is ${capital(r.mode)}`);
+    li.append(el("span", `${r.name}: ${capital(r.mode)}`), forget);
+    return li;
+  });
+  redraw($("learned"), rows.length ? rows : [el("li", "Nothing yet.", "empty")]);
   $("learned-count").textContent = plural(rules.length, "answer");
 }
 async function loadAsks() {
@@ -476,13 +521,14 @@ async function loadAsks() {
       const li = el("li");
       const buttons = el("span", "", "row");
       for (const mode of MODES) {
-        const b = el("button", mode[0].toUpperCase() + mode.slice(1));
-        b.onclick = () =>
+        const b = keyed(`${u.key}:${mode}`, capital(mode), () =>
           run(async () => {
             showLearned(await invoke<Rule[]>("learned", { key: u.key, name: u.name, mode }));
             pages = pages.filter((c) => c.key !== u.key); // its card goes too, a moment later
             await loadAsks();
-          });
+          }),
+        );
+        b.setAttribute("aria-label", `${capital(mode)}: ${u.name}`);
         buttons.append(b);
       }
       li.append(el("span", u.seconds === undefined ? u.name : `${u.name} · ${duration(u.seconds / 60)} today`), buttons);
@@ -520,64 +566,102 @@ $("ax-ask").onclick = () => run(() => loadAccessibility(true));
 window.addEventListener("focus", () => run(loadAccessibility));
 run(loadAccessibility);
 
-// ---- the day: the streak, the wrap-up and the heatmap ----
+// ---- the day: the streak, and one day as Day and Wrap up both show it ----
 
-function timeRows(list: string, rows: [name: string, seconds: number, className?: string][]) {
-  $(list).replaceChildren(
-    ...rows.map(([name, seconds, className]) => {
-      const li = el("li", "", className);
-      li.append(el("span", name), el("span", duration(seconds / 60)));
+for (const place of document.querySelectorAll(".recap"))
+  place.append($<HTMLTemplateElement>("recap").content.cloneNode(true));
+
+// Mirrors label_day() in src-tauri/src/rules/labels.rs, after name_sites() in src-tauri/src/modes.rs
+type ModeDay = { spans: Span[]; totals: Record<string, number>; usage: { name: string; seconds: number }[] };
+const MODE_ORDER = ["study", "work", "relax", "life", "private", "unknown"];
+
+/** R-3 to R-5, in Day or Wrap up: the total, one bar of the day's modes, the timeline, and one total per app and site.
+ *  The bar and the timeline are only looked at; the key and the lanes say the same in words. */
+function drawDay(view: string, minutes: number, day: ModeDay) {
+  const part = (name: string) => document.querySelector<HTMLElement>(`#${view} .recap .${name}`)!;
+  const all = Math.floor(minutes);
+  part("total").replaceChildren(el("strong", all < 60 ? `${all}m` : `${Math.floor(all / 60)}h ${all % 60}m`), " of study and work");
+
+  const modes = MODE_ORDER.filter((m) => day.totals[m]);
+  part("bar").hidden = !modes.length;
+  part("bar").replaceChildren(
+    ...modes.map((m) => {
+      const piece = el("span", "", `mode-${m}`);
+      piece.style.flexGrow = String(day.totals[m]);
+      return piece;
+    }),
+  );
+  part("key").replaceChildren(
+    ...modes.map((m) => {
+      const li = el("li", `${capital(m)} `, `mode-${m}`);
+      li.append(el("span", duration(day.totals[m] / 60)));
       return li;
     }),
   );
-  if (!rows.length) $(list).append(el("li", "Nothing noted.", "empty"));
-}
+  if (!modes.length)
+    part("key").append(el("li", view === "day" ? "Nothing noted yet. The pet counts study and work time by itself." : "Nothing noted.", "empty"));
+  for (const section of document.querySelectorAll<HTMLElement>(`#${view} .noted`)) section.hidden = !modes.length;
+  if (!modes.length) return;
 
-// Mirrors label_day() in src-tauri/src/rules/labels.rs, after name_sites() in src-tauri/src/modes.rs
-type ModeDay = { totals: Record<string, number>; usage: { name: string; seconds: number }[] };
-const MODE_ORDER = ["study", "work", "relax", "life", "private", "unknown"];
-const modeName = (mode: string) => mode[0].toUpperCase() + mode.slice(1);
-// R-2: the day the recap shows, "YYYY-MM-DD"; null is today
-let recapDay: string | null = null;
-
-// R-3 and R-4: one bar of the day's modes, and one total per app and site
-async function loadRecap() {
-  const day = await invoke<ModeDay>("modes_day", { day: recapDay });
-  const modes = MODE_ORDER.filter((m) => day.totals[m]);
-  const bar = $("mode-bar");
-  bar.hidden = !modes.length;
-  bar.setAttribute("aria-label", modes.map((m) => `${modeName(m)} ${duration(day.totals[m] / 60)}`).join(", "));
-  bar.replaceChildren(
-    ...modes.map((m) => {
-      const part = el("span", "", `mode-${m}`);
-      part.style.flexGrow = String(day.totals[m]);
-      part.title = `${modeName(m)}: ${duration(day.totals[m] / 60)}`;
-      return part;
+  const { from, to, hours } = axis(day.spans);
+  const percent = (secs: number) => `${(100 * secs) / (to - from)}%`;
+  part("hours").replaceChildren(
+    ...hours.map((h) => {
+      const hour = el("span", new Date(h * 1000).toLocaleTimeString([], { hour: "numeric" }));
+      hour.style.left = percent(h - from);
+      return hour;
     }),
   );
-  // the list under the bar is its legend: a swatch, the mode and the time
-  timeRows("balance", modes.map((m) => [modeName(m), day.totals[m], `mode-${m}`]));
+  part("lanes").replaceChildren(
+    ...modes.map((m) => {
+      const li = el("li", "", `mode-${m}`);
+      const track = el("span", "", "track");
+      track.ariaHidden = "true";
+      const times = day.spans
+        .filter((s) => (s.mode ?? "unknown") === m)
+        .map((s) => {
+          const words = `${clock(s.start * 1000)} to ${clock(s.end * 1000)}`;
+          const piece = el("i");
+          piece.style.left = percent(s.start - from);
+          piece.style.width = percent(s.end - s.start);
+          piece.title = `${capital(m)}, ${words}`;
+          track.append(piece);
+          return words;
+        });
+      li.append(el("span", capital(m)), track, el("span", `: ${times.join(", ")}`, "spoken"));
+      return li;
+    }),
+  );
+
   // under a minute is a glance, and a long tail of them hides the day
-  timeRows("usage", day.usage.filter((u) => u.seconds >= 60).map((u) => [u.name, u.seconds]));
-  // PR-11: only that sound was on
-  const audio = await invoke<number>("audio_time", { day: recapDay });
-  $("audio-today").textContent = audio >= 60 ? `Sound on for ${duration(audio / 60)}.` : "";
+  const usage = day.usage.filter((u) => u.seconds >= 60);
+  part("usage").replaceChildren(
+    ...usage.map((u) => {
+      const li = el("li");
+      li.append(el("span", u.name), el("span", duration(u.seconds / 60)));
+      return li;
+    }),
+  );
+  if (!usage.length) part("usage").append(el("li", "Nothing for a whole minute.", "empty"));
 }
-// Every headline in Wrap up has a Refresh button. Each one asks for the streak again, and its
-// answer redraws the whole day (onStreak, below), so no list is left older than another.
-// The day also reloads by itself once a minute.
-for (const button of document.querySelectorAll<HTMLButtonElement>(".refresh"))
-  button.onclick = () => run(() => invoke("streak"));
+
+// R-2: the day Wrap up shows, "YYYY-MM-DD"; null is today
+let recapDay: string | null = null;
+// asks for the streak again, whose answer redraws the whole day (loadDay). That also happens once a minute
+const reload = () => run(() => invoke("streak"));
+$("refresh").onclick = reload;
+function pickDay(date: string | null) {
+  recapDay = date;
+  return reload();
+}
+$("back-today").onclick = () => {
+  $("heat").querySelector<HTMLElement>("button:last-child")?.focus(); // this button goes
+  pickDay(null);
+};
 
 // R-1: about four months of days, a column per week from Monday, shaded by hours of study and work
 const HEAT_WEEKS = 18;
 const heatLevel = (minutes: number) => (minutes <= 0 ? 0 : minutes < 60 ? 1 : minutes < 120 ? 2 : minutes < 240 ? 3 : 4);
-// R-2: picking a day asks for the streak again, whose answer redraws the whole view (loadDay)
-function pickDay(date: string | null) {
-  recapDay = date;
-  return run(() => invoke("streak"));
-}
-$("back-today").onclick = () => pickDay(null);
 
 function showHeatmap(day: Day) {
   // noon avoids daylight-saving edges when stepping by day
@@ -593,57 +677,61 @@ function showHeatmap(day: Day) {
       minutes ? `${duration(minutes)}, mostly ${mode}` : "nothing recorded"
     }`;
     // blue for a day of mostly Study, orange for mostly Work (panel.css)
-    const cell = el("button", "", `l${heatLevel(minutes)} ${mode}`);
+    const cell = keyed(date, "", () => pickDay(date === day.today ? null : date), `l${heatLevel(minutes)} ${mode}`);
+    const picked = date === (recapDay ?? day.today);
     cell.title = label;
     cell.setAttribute("aria-label", label);
-    cell.setAttribute("aria-pressed", String(date === (recapDay ?? day.today)));
-    cell.onclick = () => pickDay(date === day.today ? null : date);
+    cell.setAttribute("aria-pressed", String(picked));
+    cell.tabIndex = picked ? 0 : -1; // one stop for Tab; the arrow keys go from day to day
     cells.push(cell);
   }
-  $("heat").replaceChildren(...cells);
+  redraw($("heat"), cells);
 }
+$("heat").onkeydown = (e) => {
+  const step = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }[e.key];
+  if (!step) return;
+  e.preventDefault(); // not the view's scrolling
+  const cells = [...$("heat").children] as HTMLElement[];
+  cells[cells.indexOf(e.target as HTMLElement) + step]?.focus();
+};
 
 async function loadDay(streak: StreakState) {
   const day = await invoke<Day>("day");
+  const now = day.minutes[day.today] ?? 0;
 
-  const left = Math.ceil(streak.threshold - (day.minutes[day.today] ?? 0));
-  const goal = streak.today_counted
-    ? "Today counts toward your streak."
-    : `${plural(left, "more minute")} and today counts.`;
-  const streakText = `${plural(streak.days, "day")} in a row`;
-  // the fire is lit once today counts; stars match the ones the pet wears
-  $("fire").classList.toggle("unlit", !streak.today_counted);
+  const left = Math.ceil(streak.threshold - now);
+  const goal = streak.today_counted ? "Today counts toward your streak." : `${plural(left, "more minute")} and today counts.`;
   $("streak-days").textContent = String(streak.days);
-  $("streak-stars").textContent = "★".repeat([7, 30, 100].filter((m) => streak.days >= m).length);
+  // the ones the pet wears
+  const stars = [7, 30, 100].filter((m) => streak.days >= m);
+  $("streak-stars").replaceChildren(...(stars.length ? [el("span", "★".repeat(stars.length)), el("span", `past ${stars.at(-1)} days`, "spoken")] : []));
+  $("streak-stars").firstElementChild?.setAttribute("aria-hidden", "true");
   const progress = $<HTMLProgressElement>("streak-progress");
   progress.max = streak.threshold;
-  progress.value = Math.min(day.minutes[day.today] ?? 0, streak.threshold);
+  progress.value = Math.min(now, streak.threshold);
   $("streak-line").textContent = `${goal} ${plural(streak.freezes_left, "freeze")} left this month.`;
 
-  const now = day.minutes[day.today] ?? 0;
-  const todayLine = now
-    ? `You studied or worked for ${duration(now)} today.`
-    : "Nothing recorded today yet. The pet counts study and work time by itself.";
-  // an earlier day picked in the heatmap: its time, and its name over the recap
-  const when =
-    recapDay && new Date(`${recapDay}T12:00:00`).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
-  const then = recapDay ? (day.minutes[recapDay] ?? 0) : 0;
-  $("wrap-total").textContent = !recapDay
-    ? todayLine
-    : then
-      ? `You studied or worked for ${duration(then)} on ${when}.`
-      : `Nothing recorded on ${when}.`;
-  $("recap-title").textContent = when || "Today";
-  $("back-today").hidden = !recapDay;
-  $("wrap-streak").textContent =
-    `${goal} Your streak is ${streakText}, with ${plural(streak.freezes_left, "freeze")} left this month.`;
+  $("day-title").textContent = dayName(day.today);
+  const today = await invoke<ModeDay>("modes_day");
+  drawDay("day", now, today);
+  const picked = recapDay; // another may be picked while this one loads
+  drawDay("wrapup", picked ? (day.minutes[picked] ?? 0) : now, picked ? await invoke<ModeDay>("modes_day", { day: picked }) : today);
+  $("recap-title").textContent = picked ? dayName(picked) : "Today";
+  $("back-today").hidden = !picked;
+  // PR-11: only that sound was on
+  const audio = await invoke<number>("audio_time", { day: picked });
+  $("audio").textContent = audio >= 60 ? `Sound on for ${duration(audio / 60)}.` : "";
+  showHeatmap(day);
 
-  await loadRecap();
   await loadCards();
   await loadAsks();
-
-  showHeatmap(day);
 }
+
+// "I'm on a break" on a drift card (break_until in src-tauri/src/rules/pet.rs)
+$("end-break").onclick = () => {
+  $("day").focus(); // the button goes
+  run(() => invoke("end_break"));
+};
 
 // Rust sends "tasks" after every feed sync, whether it ran on the half hour or from Settings
 const loadImports = () => Promise.all([loadTasks(), loadEvents(), loadFeeds(), loadStale(), loadCourses()]);
@@ -657,7 +745,13 @@ run(() =>
 );
 run(() => listen<number>("task", (e) => run(() => showTask(e.payload))));
 // Rust sends "pet" whenever a card opens, shrinks, is answered or goes
-run(() => listen("pet", () => loadCards().catch(console.error)));
+run(async () => {
+  await listen<{ on_break: boolean }>("pet", (e) => {
+    $("break").hidden = !e.payload.on_break;
+    loadCards().catch(console.error);
+  });
+  await invoke("pet"); // sends that event
+});
 run(loadCards);
 run(() =>
   onStreak((s) => {

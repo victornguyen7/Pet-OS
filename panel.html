@@ -8,25 +8,56 @@
     <script type="module" src="/src/panel/main.ts"></script>
   </head>
   <body>
-    <nav aria-label="Panel views">
-      <img src="/src/pet/closed.svg" alt="Pet Agent" width="36" height="24" />
-      <button data-view="today" aria-current="page">Today</button>
-      <button data-view="wrapup">Wrap up</button>
-      <button data-view="settings">Settings</button>
-    </nav>
+    <!-- one day as Day and Wrap up show it; main.ts puts a copy in each .recap -->
+    <template id="recap">
+      <section>
+        <h2 class="total"></h2>
+        <div class="bar" aria-hidden="true"></div>
+        <ul class="key"></ul>
+      </section>
+      <section class="noted">
+        <h2>Timeline</h2>
+        <div class="timeline">
+          <div class="hours" aria-hidden="true"></div>
+          <ol class="lanes"></ol>
+        </div>
+      </section>
+      <section class="noted">
+        <h2>Apps and sites</h2>
+        <ol class="usage rows"></ol>
+      </section>
+    </template>
 
-    <main id="today">
-      <section class="row">
-        <label>Right now I'm
-          <select id="mode">
-            <option value="">letting the pet decide</option>
-            <option value="study">studying</option>
-            <option value="work">working</option>
-            <option value="relax">relaxing</option>
-            <option value="life">running errands</option>
-          </select>
-        </label>
-        <span class="muted">Your word beats the pet's guess until you change it back.</span>
+    <header data-tauri-drag-region>
+      <nav aria-label="Views">
+        <button data-view="day" aria-current="page">Day</button>
+        <button data-view="tasks">Tasks</button>
+        <button data-view="wrapup">Wrap up</button>
+        <button data-view="settings">Settings</button>
+      </nav>
+    </header>
+    <p id="error" role="alert"></p>
+
+    <main id="day" tabindex="0" aria-labelledby="day-title">
+      <div class="head">
+        <h1 id="day-title"></h1>
+        <div id="now">
+          <label>Right now I'm
+            <select id="mode" aria-describedby="mode-note">
+              <option value="">letting the pet decide</option>
+              <option value="study">studying</option>
+              <option value="work">working</option>
+              <option value="relax">relaxing</option>
+              <option value="life">running errands</option>
+            </select>
+          </label>
+          <p id="mode-note" class="quiet">Your word beats the pet's guess until you change it back.</p>
+        </div>
+      </div>
+
+      <section id="break" class="head" hidden>
+        <p>On a break: no nudges until you study or work again.</p>
+        <button id="end-break">End the break</button>
       </section>
 
       <section id="waiting" hidden>
@@ -34,185 +65,206 @@
         <ul id="waiting-list" class="rows"></ul>
       </section>
 
-      <section id="ask" hidden>
-        <h2>What are these for?</h2>
-        <ul id="ask-list" class="rows"></ul>
-        <p class="muted">
-          The pet could not place them. It asks once and remembers. Private takes the name off what is already
-          recorded and keeps only the time from now on. Change an answer in Settings.
-        </p>
-      </section>
-
-      <section id="streak">
-        <img id="fire" src="/src/panel/fire.svg" alt="" width="39" height="48" />
-        <div>
-          <p><strong id="streak-days"></strong> day streak <span id="streak-stars"></span></p>
-          <progress id="streak-progress" aria-label="Today's study and work toward your daily goal"></progress>
-          <p id="streak-line" class="muted"></p>
+      <div class="columns">
+        <div class="wide recap"></div>
+        <div class="side">
+          <section id="streak" aria-label="Streak">
+            <img src="/src/pet/closed.svg" alt="" width="72" height="48" />
+            <div>
+              <p><strong id="streak-days"></strong> day streak <span id="streak-stars"></span></p>
+              <progress id="streak-progress" aria-label="Today's study and work toward your daily goal"></progress>
+            </div>
+            <p id="streak-line" class="quiet"></p>
+          </section>
+          <section>
+            <h2>Left to do</h2>
+            <ul id="left" class="rows"></ul>
+          </section>
+          <section id="ask" hidden>
+            <h2>Pages to label</h2>
+            <p class="quiet">What are these for? The pet asks once and remembers.</p>
+            <ul id="ask-list" class="rows"></ul>
+            <p class="quiet">
+              Private takes the name off what is already recorded and keeps only the time from now on. Change an
+              answer in Settings.
+            </p>
+          </section>
         </div>
-      </section>
-
-      <section id="schedule" hidden>
-        <h2>Today's schedule</h2>
-        <ol id="events" class="rows"></ol>
-      </section>
-
-      <section>
-        <div id="task-head" class="row">
-          <h2>Tasks</h2>
-          <div id="task-filter" class="row" role="group" aria-label="Which tasks to show">
-            <button data-filter="today" aria-pressed="true">Today</button>
-            <button data-filter="all" aria-pressed="false">All</button>
-          </div>
-        </div>
-        <form id="add-task" class="row">
-          <input id="task-text" aria-label="Add a task" placeholder="MATH 101 HW3 Fri 2h" required />
-          <button>Add</button>
-        </form>
-        <p id="stale" class="late" hidden></p>
-        <ul id="tasks" class="rows"></ul>
-      </section>
-
+      </div>
     </main>
 
-    <main id="wrapup" hidden>
-      <h1 id="wrap-total"></h1>
-      <p id="wrap-streak"></p>
-      <section>
-        <div class="row head">
-          <h2>Study and work</h2>
-          <button class="refresh" aria-label="Refresh Study and work">Refresh</button>
+    <main id="tasks" tabindex="0" aria-labelledby="tasks-title" hidden>
+      <div class="head">
+        <h1 id="tasks-title">Tasks</h1>
+        <div id="task-filter" class="row" role="group" aria-label="Which tasks to show">
+          <button data-filter="today" aria-pressed="true">Today</button>
+          <button data-filter="all" aria-pressed="false">All</button>
         </div>
-        <div id="heat"></div>
-        <p class="muted heat-key">
-          Study <span class="l1"></span><span class="l2"></span><span class="l3"></span><span class="l4"></span>
-          Work <span class="l1 work"></span><span class="l2 work"></span><span class="l3 work"></span><span class="l4 work"></span>
-          · under 1 h, 1 to 2 h, 2 to 4 h, 4 h or more. A day takes the colour of whichever had more time. Click a
-          day to see it below.
-        </p>
-      </section>
-      <section>
-        <div class="row head">
-          <h2 id="recap-title">Today</h2>
-          <span class="row">
+      </div>
+      <!-- the schedule comes first, and is above the tasks when there is no room beside them -->
+      <div class="columns reverse">
+        <div class="side">
+          <section>
+            <h2>Today's schedule</h2>
+            <ol id="events" class="rows"></ol>
+          </section>
+        </div>
+        <div class="wide">
+          <section>
+            <form id="add-task" class="row">
+              <input id="task-text" aria-label="Add a task" placeholder="MATH 101 HW3 Fri 2h" required />
+              <button>Add</button>
+            </form>
+            <p id="stale" class="late" hidden></p>
+            <ul id="task-list" class="rows" aria-label="Tasks"></ul>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <main id="wrapup" tabindex="0" aria-labelledby="wrapup-title" hidden>
+      <div class="head">
+        <h1 id="wrapup-title">Wrap up</h1>
+        <button id="refresh">Refresh</button>
+      </div>
+      <div class="columns">
+        <div class="wide">
+          <section>
+            <h2>Study and work</h2>
+            <div id="heat" role="group" aria-label="The last 18 weeks, a button for each day"></div>
+            <p class="quiet heat-key">
+              Study <span class="l1"></span><span class="l2"></span><span class="l3"></span><span class="l4"></span>
+              Work <span class="l1 work"></span><span class="l2 work"></span><span class="l3 work"></span><span class="l4 work"></span>
+              · under 1 h, 1 to 2 h, 2 to 4 h, 4 h or more. A day takes the color of whichever had more time. Click
+              a day to see it below.
+            </p>
+          </section>
+          <div class="head">
+            <h2 id="recap-title">Today</h2>
             <button id="back-today" hidden>Back to today</button>
-            <button class="refresh" aria-label="Refresh the recap">Refresh</button>
-          </span>
+          </div>
+          <div class="recap"></div>
         </div>
-        <div id="mode-bar" role="img"></div>
-        <ol id="balance" class="rows"></ol>
-        <p class="muted">
-          How the pet labeled the day, from the apps and sites below. “Unknown” is time in something the pet could
-          not place. A wrong label? Answer the pet's question in Today, or change the answer in Settings.
-        </p>
-      </section>
-      <section>
-        <h2>Apps and sites</h2>
-        <ol id="usage" class="rows"></ol>
-        <p id="audio-today"></p>
-        <p class="muted">
-          The time each app and site was in front, checked every 5 seconds: its name and the time only. A site is
-          listed only if you said yes to it in the Chrome extension; the rest of the browser's time is under the
-          browser. Password managers, chat and mail apps are counted together as “Private”. Only while Pet Agent is
-          running. Sound is noted as on or off, never what was playing.
-        </p>
-      </section>
+        <div class="side">
+          <section>
+            <h2>How this is counted</h2>
+            <p id="audio"></p>
+            <p class="quiet">
+              The pet labels the day from the apps and sites in front. “Unknown” is time in something it could not
+              place. A wrong label? Answer the pet's question in Day, or change the answer in Settings.
+            </p>
+            <p class="quiet">
+              Each app and site is listed with the time it was in front, checked every 5 seconds: its name and the
+              time only. A site is listed only if you said yes to it in the Chrome extension; the rest of the
+              browser's time is under the browser. Password managers, chat and mail apps are counted together as
+              “Private”. Only while Pet Agent is running. Sound is noted as on or off, never what was playing.
+            </p>
+          </section>
+        </div>
+      </div>
     </main>
 
-    <main id="settings" hidden>
-      <section>
-        <h2>Starting</h2>
-        <label><input id="stay-on" type="checkbox" disabled /> Stay on all the time</label>
-        <p id="stay-on-line" class="muted">
-          Pet Agent starts when you log in and comes back by itself after a crash; without this, it runs only when
-          you open it.
-        </p>
-      </section>
-      <section>
-        <h2>Streak</h2>
-        <label>A day counts at <input id="threshold" type="number" min="1" max="1440" required /> min of study or work</label>
-      </section>
-      <section>
-        <h2>Sounds</h2>
-        <label><input id="sounds" type="checkbox" /> Play a sound when the pet suggests a break</label>
-      </section>
-      <section>
-        <h2>Imports</h2>
-        <div id="feeds"></div>
-        <div class="row">
-          <button id="sync">Sync now</button>
-          <span id="sync-result" role="status"></span>
+    <main id="settings" tabindex="0" aria-labelledby="settings-title" hidden>
+      <div class="head"><h1 id="settings-title">Settings</h1></div>
+      <div class="columns">
+        <div class="wide">
+          <section>
+            <h2>Imports</h2>
+            <div id="feeds"></div>
+            <div class="row">
+              <button id="sync">Sync now</button>
+              <span id="sync-result" role="status"></span>
+            </div>
+            <p class="quiet">
+              Read-only, checked every half hour. Canvas: open Calendar, then “Calendar Feed”. Google Calendar: open
+              the calendar's settings, then copy “Secret address in iCal format”. Anyone with an address can read
+              that calendar, so treat it like a password.
+            </p>
+            <p class="quiet">
+              No address? In Google Calendar open Settings, “Import &amp; export”, then Export. Unzip the download and
+              upload the .ics file. A file does not update itself: upload a new one when your calendar changes.
+            </p>
+          </section>
+          <section id="courses" hidden>
+            <h2>Courses</h2>
+            <ul id="course-list" class="rows"></ul>
+            <p class="quiet">Untick a course to hide its imported assignments. Nothing is deleted; tick it to bring them back.</p>
+          </section>
+          <section>
+            <details>
+              <summary><h2>What the pet has learned</h2> <span id="learned-count" class="quiet"></span></summary>
+              <ul id="learned" class="rows"></ul>
+              <p class="quiet">Your answers about apps and sites. Forget one and the pet may ask again.</p>
+            </details>
+          </section>
+          <section>
+            <h2>Permissions</h2>
+            <p>Accessibility: <span id="ax-status" role="status"></span></p>
+            <p class="quiet">
+              macOS asks for this before any app may read the title of the window in front. Pet Agent will use the
+              title to tell study from drift, such as which document is open. It will not read what is inside the
+              window, and it cannot type or click for you. Titles are not read yet in this version. Without the
+              permission the pet still sees which app is in front.
+            </p>
+            <p class="quiet">
+              The button makes macOS show its own question, which opens System Settings, “Privacy &amp; Security”,
+              “Accessibility”. Turn Pet Agent on there; turn it off there at any time.
+            </p>
+            <button id="ax-ask" hidden>Ask macOS for it</button>
+          </section>
         </div>
-        <p class="muted">
-          Read-only, checked every half hour. Canvas: open Calendar, then “Calendar Feed”. Google Calendar: open the
-          calendar's settings, then copy “Secret address in iCal format”. Anyone with an address can read that calendar,
-          so treat it like a password.
-        </p>
-        <p class="muted">
-          No address? In Google Calendar open Settings, “Import &amp; export”, then Export. Unzip the download and
-          upload the .ics file. A file does not update itself: upload a new one when your calendar changes.
-        </p>
-      </section>
-      <section id="courses" hidden>
-        <h2>Courses</h2>
-        <ul id="course-list" class="rows"></ul>
-        <p class="muted">Untick a course to hide its imported assignments. Nothing is deleted; tick it to bring them back.</p>
-      </section>
-      <section>
-        <details>
-          <summary><h2>What the pet has learned</h2> <span id="learned-count" class="muted"></span></summary>
-          <ul id="learned" class="rows"></ul>
-          <p class="muted">Your answers about apps and sites. Forget one and the pet may ask again.</p>
-        </details>
-      </section>
-      <section>
-        <h2>Focus keeper</h2>
-        <label>The pet's voice when you drift
-          <select id="personality">
-            <option value="gentle">Gentle</option>
-            <option value="sassy">Sassy</option>
-            <option value="roast">Roast</option>
-          </select>
-        </label>
-        <p>
-          <label>Suggest a break after
-            <input id="break-after" type="number" min="0" max="600" required /> min of study or work</label>
-          <span class="muted">0 turns it off.</span>
-        </p>
-        <p><label><input id="block" type="checkbox" /> After 10 minutes of drift, block that site for 5 minutes</label></p>
-        <p class="muted">
-          The pet starts watching by itself once you have studied or worked for 5 minutes. Then it glances at you
-          after 30 seconds on something Relax, speaks after 2 minutes and sits in the middle of the screen for a minute after 5.
-          After 15 minutes it takes that as a break and lets go, and so does 5 minutes away from the laptop.
-          Blocking is off unless you tick it, works in Chrome only, and covers the site's pages until the 5 minutes
-          are over.
-        </p>
-      </section>
-      <section>
-        <h2>Permissions</h2>
-        <p>Accessibility: <span id="ax-status" role="status"></span></p>
-        <p class="muted">
-          macOS asks for this before any app may read the title of the window in front. Pet Agent will use the title
-          to tell study from drift, such as which document is open. It will not read what is inside the window, and
-          it cannot type or click for you. Titles are not read yet in this version. Without the permission the pet
-          still sees which app is in front.
-        </p>
-        <p class="muted">
-          The button makes macOS show its own question, which opens System Settings, “Privacy &amp; Security”,
-          “Accessibility”. Turn Pet Agent on there; turn it off there at any time.
-        </p>
-        <button id="ax-ask" hidden>Ask macOS for it</button>
-      </section>
-      <section>
-        <h2>Pet</h2>
-        <p>Press <kbd>Option</kbd> <kbd>Shift</kbd> <kbd>P</kbd> to hide or show the pet. It lives in the notch; click it there to open this window.</p>
-        <p>
-          Press <kbd>Option</kbd> <kbd>Shift</kbd> <kbd>L</kbd> and the pet looks away for 15 minutes: no app, page or
-          drift is noted. Press it again to end that early.
-        </p>
-      </section>
+        <div class="side">
+          <section>
+            <h2>Starting</h2>
+            <label class="tick"><input id="stay-on" type="checkbox" aria-describedby="stay-on-line" disabled /> Stay on all the time</label>
+            <p id="stay-on-line" class="quiet">
+              Pet Agent starts when you log in and comes back by itself after a crash; without this, it runs only
+              when you open it.
+            </p>
+          </section>
+          <section>
+            <h2>Streak</h2>
+            <label>A day counts at <input id="threshold" type="number" min="1" max="1440" required /> min of study or work</label>
+          </section>
+          <section>
+            <h2>Focus keeper</h2>
+            <p>
+              <label>The pet's voice when you drift
+                <select id="personality">
+                  <option value="gentle">Gentle</option>
+                  <option value="sassy">Sassy</option>
+                  <option value="roast">Roast</option>
+                </select>
+              </label>
+            </p>
+            <p>
+              <label>Suggest a break after
+                <input id="break-after" type="number" min="0" max="600" required /> min of study or work</label>
+              <span class="quiet">0 turns it off.</span>
+            </p>
+            <label class="tick"><input id="block" type="checkbox" /> After 10 minutes of drift, block that site for 5 minutes</label>
+            <p class="quiet">
+              The pet starts watching by itself once you have studied or worked for 5 minutes. Then it glances at you
+              after 30 seconds on something Relax, speaks after 2 minutes and sits in the middle of the screen for a
+              minute after 5. After 15 minutes it takes that as a break and lets go, and so does 5 minutes away from
+              the laptop. Blocking is off unless you tick it, works in Chrome only, and covers the site's pages until
+              the 5 minutes are over.
+            </p>
+          </section>
+          <section>
+            <h2>Sounds</h2>
+            <label class="tick"><input id="sounds" type="checkbox" /> Play a sound when the pet suggests a break</label>
+          </section>
+          <section>
+            <h2>Pet</h2>
+            <p>Press <kbd>Option</kbd> <kbd>Shift</kbd> <kbd>P</kbd> to hide or show the pet. It lives in the notch; click it there to open this window.</p>
+            <p>
+              Press <kbd>Option</kbd> <kbd>Shift</kbd> <kbd>L</kbd> and the pet looks away for 15 minutes: no app, page
+              or drift is noted. Press it again to end that early.
+            </p>
+          </section>
+        </div>
+      </div>
     </main>
-
-    <p id="error" role="alert"></p>
   </body>
 </html>

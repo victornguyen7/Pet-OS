@@ -41,6 +41,7 @@ pub(crate) struct Look {
     pub(crate) text: String,         // words without buttons; empty: none
     pub(crate) card: Option<Card>,   // the open card; never with `text`
     waiting: usize,                  // how many more cards there are
+    on_break: bool,                  // for the app window; the pet only keeps quiet
 }
 
 /// What the pet has been told.
@@ -182,7 +183,7 @@ impl Pet {
             None => pose == Pose::Nudging || (text.is_empty() && waiting > 0),
         };
         let glance = on && drift.step == 1;
-        Look { pose, headphones: *sound && !away, glance, middle, urgent, text, card, waiting }
+        Look { pose, headphones: *sound && !away, glance, middle, urgent, text, card, waiting, on_break: self.on_break(now) }
     }
 }
 
@@ -277,7 +278,7 @@ mod tests {
         assert!(!pet.answer_drift(425, false, "back:1", MIDNIGHT) && !pet.answer_drift(425, true, "break", MIDNIGHT));
         assert!(pet.answer_drift(425, false, "break", MIDNIGHT) && !pet.answer_drift(425, false, "break", MIDNIGHT));
         // at once, and an hour later: eyes shut, and not a word
-        let quiet = Look { pose: Pose::Idle, ..Default::default() };
+        let quiet = Look { pose: Pose::Idle, on_break: true, ..Default::default() };
         assert_eq!(pet.look(425, false, "gentle"), quiet);
         for from in (430..4030).step_by(5) {
             assert_eq!(run(&mut pet, &mut keeper, "www.reddit.com", from..=from), quiet, "{from}");
@@ -429,7 +430,7 @@ mod tests {
             "left": "", "late": false, "rows": [], "buttons": buttons, "key": "com.apple.preview",
         });
         let expected = serde_json::json!({
-            "pose": "nudging", "headphones": false, "glance": false, "middle": true, "urgent": false, "text": "a", "card": card, "waiting": 0,
+            "pose": "nudging", "headphones": false, "glance": false, "middle": true, "urgent": false, "text": "a", "card": card, "waiting": 0, "on_break": false,
         });
         assert_eq!(serde_json::to_value(look).unwrap(), expected);
     }

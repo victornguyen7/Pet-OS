@@ -40,7 +40,7 @@ Two soft ovals centered just below the lower edge: the first left of the middle,
 | Calm | `#3B6CF0` at 66% | `#7A5CF0` at 50% | Resting, asking, welcoming back |
 | Needs you | `#E0703C` at 60% | `#7E4BD6` at 55% | Something is due, a drift, a card is waiting |
 
-The resting strip uses 72% and 60%, because it is so thin. The light never carries meaning alone: the text always says it too.
+The resting strip uses 72% and 60%, because it is so thin. The app window uses 36% and 30%, 144 high, because any text can be scrolled over it. The light never carries meaning alone: the text always says it too.
 
 ### Modes
 
@@ -50,13 +50,16 @@ The resting strip uses 72% and 60%, because it is so thin. The light never carri
 | Work | `#F08A5D` |
 | Relax | `#4CC596` |
 | Life | `#B794E8` |
+| Private | `#C9D1DE` |
 | Unknown | `#5C6577` |
 
-Always shown with the mode's name. Private has no color yet; it needs one before the app is built.
+Always shown with the mode's name: unknown is only 3.2 to 1 on a section, and less over the light.
+
+**The heatmap** gets brighter with more hours: `#2766BD`, `#3987E5`, `#6DA7EC`, `#B7D3F6` for mostly Study, `#A8431A`, `#D95926`, `#EA8A61`, `#F6C4AD` for mostly Work, and the Control gray for nothing.
 
 ## Type
 
-Inter, shipped with the app so that it works offline. Numbers that change use figures of equal width.
+Inter, shipped with the app so that it works offline.css` is the one place that names it. Numbers that change use figures of equal width.
 
 | Use | Size and weight |
 | --- | --- |
@@ -125,7 +128,7 @@ Buttons are 36 high, mode labels 40, with 8 between them, and their ends are rou
 
 ## App window
 
-1180 × 685, corners 20, black with the calm light. Views at the top: Day, Tasks, Wrap up, Settings. Only Day is drawn.
+1180 × 685, corners 20, black with the calm light and a 1 px line of white at 12% around it, so that it ends somewhere on a dark desktop. No title bar: the red, yellow and green buttons stand on the black, and the top edge moves the window. Views at the top, in the middle: Day, Tasks, Wrap up, Settings. Only Day was drawn; the others use its parts.
 
 **Day,** two columns, 720 and 380 wide with 16 between:
 
@@ -134,6 +137,24 @@ Buttons are 36 high, mode labels 40, with 8 between them, and their ends are rou
 | "4h 30m of study and work", the bar of modes and its key | Streak, with the pet |
 | Timeline of the day | Left to do |
 | Apps and sites, in two columns | Pages to label |
+
+Above both columns: the date with "Right now I'm ...", then, only when there is one, "On a break" with "End the break", and "Waiting for you": every card with its buttons, the amber dot of the notch beside the title.
+
+- **Timeline:** a lane for each mode of the day, with its name on the left, so it can be read without the colors. It starts at the whole hour before the first stretch and ends at the one after the last, also past midnight; seven hours at most are written below it. No app or site is named in it.
+- **Left to do:** five tasks in the order of the "Tasks left" card, then undated ones, then "+4 more". A click shows the task in Tasks, where it is ticked. Tasks that are gone from their source are only in Tasks.
+- **A day without anything** shows "0m" and one sentence, without an empty timeline.
+
+| View | Left, 720 | Right, 380 |
+| --- | --- | --- |
+| Tasks | Quick add, then the list, Today or All | Today's schedule |
+| Wrap up | The heatmap, then the picked day with Day's own parts | How it is counted, and sound |
+| Settings | Imports, courses, what the pet has learned, permissions | Starting, streak, focus keeper, sounds, pet |
+
+- **Size:** at least 560 × 420. When the two columns do not fit, also because the text is larger, the right one goes below the left; the schedule goes above the tasks. Wider than 1180, the content stays as wide and in the middle.
+- **One thing scrolls:** the open view, as a whole. The views' names stay.
+- **Boxes:** the Section color, corners 20, 24 from the sides, 16 between them. What you type in or pick from has a border of white at 40% and no fill.
+- **Long names** take a second line here. Only a card's buttons end in "…", because the whole name is beside them.
+- **Focus** is a ring in `#8DB6F7`. Nothing in this window moves by itself, so Reduce Motion changes nothing.
 
 **Light version: maybe later, not now.** The app could be light, or follow the Mac's setting. The frame "7 The app" is a light drawing in an earlier style, kept for that day. The notch and cards stay black either way, to match the camera.
 
@@ -164,4 +185,5 @@ A new event can interrupt any movement, and buttons work before it ends. With Re
 
 - Every button has a name for VoiceOver and can be reached in the app without the notch.
 - Color is always paired with words.
+- In the app window, measured over the brightest spot of its light: quiet text in a box 4.5 to 1, white on a button 7.3, due text 6.6, overdue 5.7.
 - Text contrast on black: quiet text 8.5 to 1, due text 12.4 to 1. The hardest case, white on a second button over the brightest warm light, is about 5.1 to 1. The target is at least 4.5 to 1.

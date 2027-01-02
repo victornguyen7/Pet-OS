@@ -7,6 +7,7 @@ use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{include_image, AppHandle, Manager, Wry};
 
 use crate::browser::{paused, toggle_away, GAP_SECS};
+use crate::cards::end_break;
 use crate::db::{lock, Db};
 use crate::feeds::feeds_failing;
 use crate::launch::FEWER_PARTS;
@@ -83,10 +84,12 @@ impl State {
 
 struct Tray {
     icon: TrayIcon,
+    menu: Menu<Wry>,
+    end_break: MenuItem<Wry>, // in the menu only during a break
     state: MenuItem<Wry>,
     pet: MenuItem<Wry>,
     away: MenuItem<Wry>,
-    shown: Mutex<Option<(State, bool)>>, // the state and "the pet is visible" last drawn
+    shown: Mutex<Option<(State, bool, bool)>>, // the state, "the pet is visible" and "on a break" last drawn
 }
 
 /// Adds the icon and its menu, and takes the ending of the app off Cmd+Q.
@@ -97,7 +100,8 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
     let line = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&state, &line, &item("open", "Open app")?, &pet, &away, &line, &item("quit", "Quit")?])?;
     let icon = TrayIconBuilder::new().icon_templated(State::Idle.icon()).menu(&menu).build(app)?;
-    app.manage(Tray { icon, state, pet, away, shown: Mutex::new(None) });
+    let end_break = item("break", "End the break")?;
+    app.manage(Tray { icon, menu, end_break, state, pet, away, shown: Mutex::new(None) });
     app.on_menu_event(on_menu);
     refresh(app);
 
@@ -126,6 +130,10 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
         "hide" => hide_panel(app),
         "pet" => notch::toggle(app),
         "away" => toggle_away(app),
+        "break" => {
+            end_break(app.clone());
+            Ok(())
+        }
         "quit" => return app.exit(0), // 0: macOS must not start it again (A-4)
         _ => return,
     };
@@ -140,19 +148,27 @@ pub(crate) fn refresh(app: &AppHandle) {
     let now = chrono::Utc::now().timestamp();
     // settings that cannot be read stop the sync too
     let feeds = feeds_failing(&lock(&app.state::<Db>().0), now).unwrap_or(true);
-    let state = state(paused(now), FAILED.load(Relaxed), FEWER_PARTS.load(Relaxed), feeds, now - NOTED_AT.load(Relaxed), notch::on_break(app, now));
+    let on_break = notch::on_break(app, now);
+    let state = state(paused(now), FAILED.load(Relaxed), FEWER_PARTS.load(Relaxed), feeds, now - NOTED_AT.load(Relaxed), on_break);
     let handle = app.clone();
     // sent, not waited for: an open menu may hold the main thread up, and the monitor must go on
     let _ = app.run_on_main_thread(move || {
         let Some(tray) = handle.try_state::<Tray>() else { return };
         let pet = notch::visible(&handle);
-        if lock(&tray.shown).replace((state, pet)) == Some((state, pet)) {
+        let before = lock(&tray.shown).replace((state, pet, on_break));
+        if before == Some((state, pet, on_break)) {
             return;
         }
         let draw = || {
             tray.icon.set_icon_templated(Some(state.icon()))?;
             tray.icon.set_tooltip(Some(format!("{}: {}", handle.package_info().name, state.words())))?;
             tray.state.set_text(state.words())?;
+            // under the first line; also while that line says something more urgent than the break
+            match (before.is_some_and(|(.., on_break)| on_break), on_break) {
+                (false, true) => tray.menu.insert(&tray.end_break, 1)?,
+                (true, false) => tray.menu.remove(&tray.end_break)?,
+                _ => {}
+            }
             tray.pet.set_text(if pet { "Hide pet" } else { "Show pet" })?;
             tray.away.set_text(if state == State::Away { "Stop looking away" } else { "Look away for 15 minutes" })
         };

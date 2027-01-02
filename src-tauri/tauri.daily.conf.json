@@ -16,13 +16,19 @@
         "label": "panel",
         "url": "panel.html",
         "title": "Pet Agent",
-        "width": 1000,
-        "height": 700,
+        "width": 1180,
+        "height": 685,
+        "minWidth": 560,
+        "minHeight": 420,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 20, "y": 30 },
+        "transparent": true,
         "visible": false
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'"
     },
     "macOSPrivateApi": true
   },

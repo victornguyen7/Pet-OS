@@ -65,7 +65,8 @@ Step 1 copies Study Pet's folders. New files are marked.
 src/                    windows, TypeScript, no state of their own
   card.ts               NEW  a card as Rust sends it, and the one call that answers it
   pet/                  one page for the pet's three windows: the strip in the notch, and in the middle of the screen a card and the pet
-  panel/                the app window; becomes app/ with Day, Tasks, Wrap up, Settings in step 3.4
+  panel/                the app window: Day, Tasks, Wrap up, Settings. timeline.ts has the hours of a day, with its test
+  font.css              the letters, for every window
 src-tauri/src/
   main.rs               picks a role: --fetch, --resident or launcher
   lib.rs                startup, loops, list of commands
@@ -151,13 +152,14 @@ Windows call **commands**; the core sends **events**. Study Pet's commands stay,
 | `open_task(id)` | Opens a task's page, if it is `https` (built in step 3.1) |
 | `answer_card(id, answer)` | A button on a card. Id 0 is the drift card (built in step 3.3) |
 | `cards` | Every card that waits, for the app window (built in step 3.3) |
+| `end_break` | "End the break", in the app window and the menu bar icon's menu (built in step 3.4) |
 | `open_app` | A click on the notch: brings the most urgent card back, or opens the app if none waits (steps 3.2 and 3.3) |
 | `fix_page(span, mode)`, `fixes(delete)` | Learning (L-1, L-2) |
 | `stay_on(set)` | The off switch (A-5) |
 
 | Event | Carries | Status |
 | --- | --- | --- |
-| `pet` | Pose, headphones, light, words, notch or middle, the open card or none, and how many more wait | Built in steps 3.2 and 3.3; replaces `drift`, `reminder`, `break`, `away` and `keeper` |
+| `pet` | Pose, headphones, light, words, notch or middle, the open card or none, how many more wait, and whether the user is on a break (for the app window) | Built in steps 3.2 to 3.4; replaces `drift`, `reminder`, `break`, `away` and `keeper` |
 | `screens` | Nothing: the screens changed, and the strip asks for its place again | Built in step 3.2 |
 | `streak`, `tasks` | As in Study Pet | Study Pet |
 | `task` | A task's id: the app window shows it in its list. For "Start" and "Back to ..." without a page | Built in step 3.3 |
@@ -223,16 +225,16 @@ stateDiagram-v2
 - **Picking one:** `rules/cards.rs` takes the waiting cards, the keeper and full screen, and returns one card or none (N-4). `check` in `cards.rs` runs every minute, and right after a sync or a change to a task, a course or a learned answer.
 - **Each card opens by itself once** (`opened_at`, also after a restart); then it sits in the notch. A question ("Did you submit it?", a page label) does not open while another card sits there, and "Did you submit it?" opens at most once an hour, so a pile never opens one after the other. Nothing opens with nobody at the Mac. On a break only "Due soon" opens, as while the keeper is on.
 - **At most 3 page labels a day** is kept when they are made: the ones that wait and the ones that opened today are never more than 3. One without an answer goes after the end of the next day, so old ones never block new ones; it is not made again, but the app window still asks on any day the app or site is used.
-- **Tasks left** is due today first, the most urgent on top, then overdue, the newest first. It shows three and then "+4 more", so old tasks can never hide today's.
+- **Tasks left** is due today first, the most urgent on top, then overdue, the newest first. It shows three and then "+4 more", so old tasks can never hide today's. Tasks that are gone from their source are left out.
 - **A deleted task** gives its number to the next one (SQLite). `delete_row` in `tasks.rs`, the only way a task is deleted, closes its cards and takes their keys away, so the new task starts without any.
-- **In the app window** page labels are under "What are these for?", with Private as a fifth answer: today's unknown apps and sites, and the cards of earlier days. All other cards are under "Waiting for you".
+- **In the app window** page labels are under "Pages to label", with Private as a fifth answer: today's unknown apps and sites, and the cards of earlier days. All other cards are under "Waiting for you", above everything else in Day.
 - **Answering:** Rust builds the card again and takes only a button it has now. So a second click, or "Start" for a task that is no longer the most urgent, changes nothing. The answer, and the task or rule it changes, are one transaction; then the card goes.
 - **15 seconds** are looked at with the 5-second samples, so a card is open for 15 to 20. Under the pointer it stays. Rust asks macOS where the pointer is, because a page hears of it only in the window with the keyboard.
 - **Full screen** is `currentSystemPresentationOptions`: macOS tells every app whether the one in front is in full screen or hides the menu bar. It needs no permission.
 - **The text is built when shown,** from the task itself, so a renamed or finished task is never shown wrong.
 - **Drift and "welcome back" are not stored.** They are about this moment, and after a restart the keeper starts from off. They are in `rules/pet.rs`.
 - **"Back to ..."** keeps the pet quiet until the drift is 2 minutes longer. Then it speaks again: from the notch before 5 minutes of drift, in the middle for a minute from then on. The site block at 10 minutes does not wait for it.
-- **"I'm on a break"** turns the keeper off. It comes back on by its own rule, after 5 minutes of Study or Work, and that ends the break; so does midnight. The end of the day is kept in `setting` (`break_until`), so the break holds over a restart. The menu bar icon's menu says "On a break: no nudges until you study or work again".
+- **"I'm on a break"** turns the keeper off. It comes back on by its own rule, after 5 minutes of Study or Work, and that ends the break; so does midnight. The end of the day is kept in `setting` (`break_until`), so the break holds over a restart. The menu bar icon's menu says "On a break: no nudges until you study or work again", with "End the break" below it, and Day says the same. Ending it does not turn the keeper on; that is still its own rule.
 - **Step 3b** adds the card about one page, with the guess, at `page_card` in `rules/cards.rs`. Until then a page label is about a whole app or site.
 - **Start** opens the task's address only if it is `https`, because the address comes from a feed. With no address, it opens the task in the app.
 
@@ -260,6 +262,14 @@ In the middle there are two more panels with the same rules: the card, 420 × 15
 **`rules/pet.rs` decides, the page draws.** Every sample, note and reminder goes to one place (`tell` in `notch.rs`), which works out the whole look and sends it only if it changed. It is sent from the main thread, as it is at that moment, so an older look never arrives last. Something new to say brings a hidden pet back, as in Study Pet.
 
 **Screens change** when a display is plugged in or the lid closes. `notch.rs` listens for macOS's notification, moves the card and the pet in the middle, and has the strip's page ask for its place again.
+
+## The app window
+
+- **It is see-through, and the page draws its shape** (`transparent` in `tauri.conf.json`, `body::before` in `panel.css`), because macOS alone decides how round an ordinary window is. The title bar is only an overlay: macOS's three buttons stay.
+- **The top edge moves it** (`data-tauri-drag-region`). That needs the two permissions in `capabilities/app-window.json`, for this window only.
+- **A list that is drawn again keeps the keyboard focus:** `redraw` in `main.ts` finds the same button by its key, and if it is gone, gives the focus to the list. So a second Return never presses the next row's button.
+- **Day and Wrap up draw a day with the same function** (`drawDay`), from `modes_day`. The timeline uses only each stretch's start, end and mode, never its names.
+- **Nothing is made from a string of HTML.** Names and titles are only ever set as text.
 
 ## Data
 
@@ -333,7 +343,7 @@ A fix or a new app rule empties `day_total`, so finished days are counted again.
 
 ## Security
 
-- **Feeds and page titles are untrusted text.** Windows show them as text, never as HTML, and the content security policy allows only the app's own files. Study Pet has no such policy; the notch test does, and its policy is the starting point.
+- **Feeds and page titles are untrusted text.** Windows show them as text, never as HTML, and the content security policy allows only the app's own files and its own commands: no inline script or style, no `data:` picture, no form that leads elsewhere. It is in both `tauri*.conf.json`. Tauri adds it only to built pages, so `vite.config.ts` sends the same one in dev, plus Vite's own socket; pictures always stay files (`assetsInlineLimit`).
 - **The Chrome socket** can be opened only by the same user. Another program running as that user could still send made-up pages. Accepted, as in Study Pet.
 - **Only the fetcher has network code.** The core must not gain an HTTP client.
 - **Errors and logs** never include feed addresses, tokens or page titles.
@@ -346,6 +356,7 @@ A fix or a new app rule empties `day_total`, so finished days are counted again.
 | Database steps | Upgrade a version 3 file with made-up rows, and compare the rows after |
 | Fetcher | Study Pet's sample feeds and its process test |
 | Classifier | Same answers as Python on the labeled visits; run locally, since the labels are private |
+| The hours of the timeline | `npm test`: one minute, a full day, past midnight, both clock changes |
 | Where the pet's windows go, and what it shows | Unit tests with made-up screens, in `notch.rs` and `rules/pet.rs` |
 | Notch: keyboard, Spaces, full screen | By hand, with the step 0 list. The screen-control tool could not click an app like this |
 | Staying on | By hand: restart, forced kill, a night asleep, Quit |

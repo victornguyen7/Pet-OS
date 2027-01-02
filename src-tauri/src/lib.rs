@@ -260,6 +260,7 @@ pub fn run() {
             notch::place_notch,
             cards::cards,
             cards::answer_card,
+            cards::end_break,
             modes::modes_day,
             modes::declared_mode,
             modes::learned,

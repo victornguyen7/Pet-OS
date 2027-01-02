@@ -1,4 +1,6 @@
 /* Sizes, colors and times are in docs/design.md */
+@import "../font.css";
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -12,7 +14,7 @@ body {
   user-select: none;
   cursor: default;
   color: #f5f7fb;
-  font: 500 14px/1.35 system-ui;
+  font: 500 14px/1.35 var(--font);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -104,7 +106,7 @@ body {
   position: absolute;
   right: 11px;
   top: calc((var(--camera, 32px) - 18px) / 2 + 1px);
-  font: 500 13px/18px system-ui;
+  font: 500 13px/18px var(--font);
   font-variant-numeric: tabular-nums;
 }
 
@@ -213,11 +215,11 @@ body {
 }
 
 #title {
-  font: 600 21px/28px system-ui;
+  font: 600 21px/28px var(--font);
 }
 
 #card.page #title {
-  font: 600 19px/26px system-ui;
+  font: 600 19px/26px var(--font);
 }
 
 #sub,
@@ -237,7 +239,7 @@ body {
 }
 
 #left {
-  font: 500 26px/32px system-ui;
+  font: 500 26px/32px var(--font);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -293,7 +295,7 @@ body {
   border-radius: 18px;
   background: #ffffff1f;
   color: #f5f7fb;
-  font: 500 14px system-ui;
+  font: 500 14px var(--font);
 }
 
 #card:not(.page) #buttons button:first-child:not(:only-child) {

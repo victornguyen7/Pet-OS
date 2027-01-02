@@ -27,7 +27,7 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | 3.1 | Life mode, new site lists, tables for cards, task addresses; issues 22 to 26 | Done, tested by a second agent, fixes retested by a third |
 | 3.2 | Tauri update, the notch strip and the drift pet | Done, tested by a second agent, fixes retested by a third; hand checks wait for the user |
 | 3.3 | The cards | Done, tested by a second agent, fixes retested by a third; hand checks wait for the user |
-| 3.4 | The black app window; issues 41 to 44 | In progress |
+| 3.4 | The black app window; issues 41 to 44 | Done, tested by a second agent; hand checks wait for the user |
 | 3b | Classifier and fixes | Not started |
 | 4 | Move the history, measure a day | Not started |
 | 4b | Retraining from fixes | Waits for a few weeks of fixes |
@@ -41,6 +41,7 @@ Run these in `/Users/hiennguyen/PetAgent`. Only one cargo command at a time: the
 ```bash
 npm ci                                  # once, and after package-lock.json changes
 npm run build                           # type check, and bundle the windows
+npm test                                # the hours of the timeline
 (cd src-tauri && cargo build)
 (cd src-tauri && cargo test)            # some tests use the real Keychain, under com.hiennguyen.petagent.test*
 npm run tauri dev                       # starts the dev app, "Pet Agent Dev", with pet.db in this folder
@@ -54,14 +55,14 @@ npm run tauri build -- --bundles app --config src-tauri/tauri.daily.conf.json   
 
 ## Needs the user
 
-Checks nobody else can do: about 20 minutes, after a build of a few minutes. The four marked **(matters most)** come first if time is short. Write down any point that fails, with its number.
+Checks nobody else can do. Everything takes about an hour and a half, after a build of a few minutes: the window 15 minutes, the notch and its cards 50, staying on 25. If time is short, do the six marked **(matters most)**, about 45 minutes. Write down any point that fails, with its number.
 
 **Before you start**
 
 - Quit Study Pet, and leave it closed until you are done: both apps use `Option+Shift+P` and `Option+Shift+L`, and both would note your day. Nothing here changes Study Pet or its data.
-- Save your work: point 9 logs you out.
+- **Quit Pet Agent** in the menu of its menu bar icon, if it is there, and wait until the icon is gone. Without this the old program goes on while its file is replaced.
 
-**Install.** The lead built the tested app into `release/`, which git ignores, so it holds no half-finished work. In Terminal; macOS may ask for your password, to use the "Study Pet Local Signing" key.
+**Install.** The lead first builds the tested app into `release/`, which git ignores. The lines move it out, so they work once for each build: "No such file or directory" means that it is already in Applications. macOS may ask for your password, to use the "Study Pet Local Signing" key.
 
 ```bash
 cd ~/PetAgent &&
@@ -70,22 +71,41 @@ rm -rf "/Applications/Pet Agent.app" &&
 mv "release/Pet Agent.app" /Applications/
 ```
 
-Do not open the app inside `release/`: macOS would start it from there from then on. For a newer build later, choose Quit in Pet Agent's menu before running the lines again.
+Do not open the app inside `release/`: macOS would start it from there from then on.
 
-**Check**
+**The window**
 
-1. **First start (matters most).** Open Pet Agent in Applications. One message says that it stays on and what it notes. Choose OK. The pet and the app window appear, and typing works in the window. There is no Dock icon. macOS may say that a background item was added. This prints `state = running`:
-   `launchctl print gui/$(id -u)/com.hiennguyen.petagent | grep -m1 "state ="`
-2. **Icon.** Use another app for a minute. The slime in the menu bar is easy to read and has open eyes; its menu says "Watching". In the app window, "Wrap up" lists the app you used under "Apps and sites".
-3. **Hide and show.** In the app window press Cmd+Q, and open it again with "Open app" in the menu. Do the same with Cmd+W and the red button. Each only hides the window, and typing goes back to the app you used before. "Hide pet" and `Option+Shift+P` both hide and show the pet.
-4. **Open it twice.** With the window hidden, open Pet Agent in Applications again, once from another Space. The window comes to the front, and there is still one pet and one icon.
-5. **Forced kill (matters most).** At least 2 minutes after the start, choose "Look away for 15 minutes": the slime is crossed out. Run the line below, click into a text in another app and keep typing. The pet is back in about 10 seconds, no letter is lost, and the slime is still crossed out.
-   `sleep 5; pkill -9 -f "Pet Agent.app/Contents/MacOS/pet-agent --resident"`
-6. **Crash loop.** Choose "Stop looking away". Run that line again each time the pet is back, without a pause: after two or three times the icon shows trouble, and its menu says that it kept crashing.
-7. **Quit (matters most).** Choose Quit and wait a minute: it stays gone. Open it: the pet is back, without trouble and without a question.
-8. **Lid.** In "Wrap up", note the time of the app in front. Close the lid for 5 minutes and open it. The time has not grown by those minutes.
-9. **Log in again (matters most).** In Settings, under "Permissions", choose "Ask macOS for it" and allow Pet Agent. Then log out and in. The pet is there within about 3 seconds, without the app window, and Settings still says "allowed".
-10. **Off switch.** In Settings turn "Stay on all the time" off. The pet stays, and `ls ~/Library/LaunchAgents | grep petagent` prints nothing. Turn it on again: the line prints the file.
+1. **First look (matters most).** Open Pet Agent in Applications. The app window is now black, with Day in front, and typing works in it. The pet is no longer in a window of its own: it sits at the notch. There is no Dock icon.
+   - **Over the app from step 2c** there is no first message. Your tasks, streak and answers are still there: the old data is copied to `pet.db.v4` first and then brought up to date. The older app cannot open the new file.
+   - **If Pet Agent was never opened on this Mac,** one message says that it stays on and what it notes. Choose OK. macOS may say that a background item was added.
+   - This prints `state = running`: `launchctl print gui/$(id -u)/com.hiennguyen.petagent | grep -m1 "state ="`
+2. **Shape and sizes.** All four corners are round, without a light corner, a second line or a gray bar. The red, yellow and green buttons are in line with "Day". Dragging the black beside the views' names moves the window, and a double-click there zooms it. Make it as small as it goes, then full screen: nothing is cut off, and only the view scrolls.
+3. **Hide and show.** Press Cmd+Q, and open the window again with "Open app" in the icon's menu. Do the same with Cmd+W and the red button. Each only hides it, and typing goes back to the app you used before. "Hide pet" and `Option+Shift+P` both hide and show the pet. With the window hidden, open Pet Agent in Applications again, once from another Space: the window comes to the front, and there is still one pet and one icon.
+4. **Keys only.** Press Tab from "Day" on: a blue ring shows where you are, and Return presses it. In Wrap up the arrow keys go from day to day in the squares.
+5. **Your own day.** Use another app for a minute, then look at Day: the app is under "Apps and sites", the timeline fits what you remember of today, and a Private app is only "Private". The slime in the menu bar is easy to read and has open eyes; its menu says "Watching".
+
+**The notch and its cards**
+
+6. **Look and clicks (matters most).** The slime sits left of the camera and the ring right of it, in one black shape with the notch. Nothing is cut off. Type in another app, and click just left of, right of and below the strip: that app gets each click. Click the strip: the app window opens and has the keyboard. Cmd+Q: typing goes on in the other app.
+7. **A drift (matters most, 25 minutes).** It needs a task that is due later. Work in an app or site that counts as Study or Work for 5 minutes, until the eyes open. Then, typing in the search box of a Relax site all the time, so that you see whether a letter is lost:
+   - Stay. After 30 seconds the pet leans over, after 2 minutes a small card opens, after 5 minutes the pet is in the middle with its card. Click just beside the slime and on it: the app below gets both clicks (issue #33). Go back to work: it goes home and says "Welcome back!".
+   - Drift again, and choose "I'm on a break" on the small card with one click. Within 5 seconds the icon's menu says "On a break", and no nudge comes. "End the break" is in that menu and in Day; choose it in one, and it is gone from both.
+   - Work for 5 minutes, drift again, and choose "Back to ..." on the small card, but stay: after 2 minutes the pet speaks again.
+8. **Cards (matters most).** With the eyes closed (Quit and open the app, if they are open), add "Test today 20h" under Tasks, hide the window and type in another app. Within a minute a "Due soon" card opens, and no letter is lost. Leave it: after 15 to 20 seconds it is an amber dot with a number. Click the strip: the card is back. Rest the pointer on it: it stays. Choose "Remind me later" with one click: the card goes, and typing goes on.
+9. **Start.** On the card of a task with a page, "Start" opens the page in the browser. For a typed task it opens the app in Tasks, with the task in the list.
+10. **Full screen and questions.** First answer every waiting card, or no question opens: click the strip until it opens the app. Put an app that the pet does not know in full screen for 4 minutes, with the eyes closed. The strip is there, "Open app" and Cmd+Q work, and no card opens. Leave full screen: within a minute it asks what the app is for, and the answer is in Settings under "What the pet has learned". The strip is on every Space.
+11. **Screens.** With an outside screen: plug it in, unplug it, and close the lid with it plugged in. The strip stays at the notch, or moves to the top center of the outside screen.
+12. **Quiet motion.** Turn on "Reduce motion" in System Settings, Accessibility. `Option+Shift+L` twice: the line appears without growing. In a drift of 5 minutes the pet fades into the middle and out again, without jumping or rocking. Turn it off again.
+13. **VoiceOver.** With a card open, it reads the title and the name of each button, and can press them. The same buttons are in the app under "Waiting for you". In Day's timeline it reads each mode with its times.
+
+**Staying on**
+
+14. **Forced kill (matters most).** At least 2 minutes after the start, add "Second test today 20h" under Tasks and leave its card until it is an amber dot. Choose "Look away for 15 minutes": the slime is crossed out. Run the line below, click into a text in another app and keep typing. The pet is back in about 10 seconds, no letter is lost, and the slime is still crossed out. Choose "Stop looking away": the dot is there. Delete both test tasks in the app.
+    `sleep 5; pkill -9 -f "Pet Agent.app/Contents/MacOS/pet-agent --resident"`
+15. **Crash loop.** Run that line again each time the pet is back, without a pause: after two or three times the icon shows trouble, and its menu says that it kept crashing. Then choose Quit and wait a minute: it stays gone. Open it: the pet is back, without trouble and without a question.
+16. **Lid.** In "Wrap up", note the time of the app in front. Close the lid for 5 minutes and open it. The time has not grown by those minutes.
+17. **Off switch.** In Settings turn "Stay on all the time" off. The pet stays, and `ls ~/Library/LaunchAgents | grep petagent` prints nothing. Turn it on again: the line prints the file.
+18. **Log in again (matters most).** Save your work: this logs you out. In Settings, under "Permissions", choose "Ask macOS for it" and allow Pet Agent, if it does not say "allowed" yet. Then log out and in. The pet is there within about 3 seconds, without the app window, and Settings says "allowed".
 
 **Later, in daily use**
 
@@ -96,22 +116,8 @@ Do not open the app inside `release/`: macOS would start it from there from then
 - **Chrome pages.** Load `extension/` as described under "Commands". It asks about each site again.
 - **A night.** Close the lid in the evening with windows open. In the morning yesterday and today show nothing for the night, and Settings shows a sync from about a minute after you opened the lid. Up to 5 minutes too much would be issue #21.
 - **Idle.** After 6 minutes without touching the Mac, and no sound in Chrome, the slime is an outline with closed eyes.
-- **Full screen.** "Open app" and Cmd+Q also work over and in a full-screen window.
 
-**The notch (from step 3.2 on),** after installing a build that has it:
-
-1. **Look.** The slime sits left of the camera and the ring right of it, in one black shape with the notch. Nothing is cut off or hidden by the camera.
-2. **Keyboard (matters most).** Type in another app. Click just left of, right of and below the strip: the app there gets each click. Then click the strip: the app window opens and has the keyboard. Cmd+Q: typing goes on in the other app.
-3. **Spaces.** The strip is on every Space, and over a full-screen app.
-4. **A drift (matters most).** Work in an app or site that counts as Study or Work for 5 minutes, until the eyes open. Open a Relax site and start typing in its search box. After 30 seconds the pet leans over, after 2 minutes a small card opens, and after 5 minutes the pet is in the middle with its card. No letter is lost at any of them. While it is there, click just beside the slime and on it: the app below gets both clicks (issue #33). Go back to work: it goes home and says "Welcome back!". Once more, and choose "I'm on a break" on the small card with one click while you type: no letter is lost, the menu of the menu bar icon says "On a break" within 5 seconds, and no nudge comes however long you stay. After 5 minutes of Study or Work it says "Watching" again. In a third drift choose "Back to ..." on the small card (it needs a task that is due later) and stay: after 2 minutes the pet speaks again.
-5. **Screens.** With an outside screen: plug it in, unplug it, and close the lid with it plugged in. The strip stays at the notch, or moves to the top center of the outside screen.
-6. **Quiet motion.** Turn on "Reduce motion" in System Settings, Accessibility. `Option+Shift+L` twice: the line appears without growing. Let one drift go to 5 minutes: the pet fades into the middle and out again, without jumping or rocking. Turn it off again.
-7. **Cards (matters most),** from step 3.3 on. With the eyes closed, add "Test today 20h" in the app, hide the window and type in another app. Within a minute a "Due soon" card opens, and no letter is lost. Leave it: after 15 to 20 seconds it is an amber dot with a number. Click the strip: the card is back. Rest the pointer on it: it stays. Run the line of point 5 of the first list: the dot is back with the pet. Bring the card back and choose "Remind me later" with one click: the card goes, and typing goes on. At the end delete the test task in the app.
-8. **Start.** On the card of a task with a page, "Start" opens the page in the browser. For a typed task it opens the app, with the task in the list.
-9. **Full screen and questions.** First answer every waiting card, or no question opens: click the strip until it opens the app. Put an app that the pet does not know in full screen for 4 minutes, with the eyes closed: no card opens over it. Leave full screen: within a minute it asks what the app is for, and the answer is in Settings under "What the pet has learned".
-10. **VoiceOver.** With a card open, VoiceOver reads its title and the name of each button, and can press them. The same buttons are in the app under "Waiting for you".
-
-**Which pet starts at login.** From point 1 on, Pet Agent starts at every login. Run only one of the two day to day: with both, you get double nudges, and the one that started first has the shortcuts. To use Pet Agent, take Study Pet out of System Settings, General, Login Items, if it is listed there. To go back to Study Pet, turn "Stay on all the time" off, Quit Pet Agent and open Study Pet.
+**Which pet starts at login.** Pet Agent starts at every login. Run only one of the two day to day: with both, you get double nudges, and the one that started first has the shortcuts. To use Pet Agent, take Study Pet out of System Settings, General, Login Items, if it is listed there. To go back to Study Pet, turn "Stay on all the time" off, Quit Pet Agent and open Study Pet.
 
 **To remove it all again** (this deletes what Pet Agent recorded; Study Pet is not touched), choose Quit first, then run the lines below. An error from the first one only means that it was not loaded.
 
@@ -304,3 +310,20 @@ The names must end in `petagent`: `com.hiennguyen.pet` is Study Pet. In Keychain
   - **Hand checks:** still right. With the notch list they take about an hour, not 20 minutes: point 4 alone is about 20.
   - **Not checked:** real clicks, the pointer holding a card, a real drift in Chrome with its block, a real sleep, clock change or full-screen app, "Start" with a page, VoiceOver, and a release build.
 - **Jan 1, 2027 · lead:** 3.3 passed and is committed. The user asked to go on through 3.4, 3b and 4 without stopping between them. Reading Study Pet's real data still needs the user's own yes. #42: "Tasks left" skips tasks that are gone from their source.
+- **Jan 1, 2027 · builder, step 3.4:** the app window is black, with Day, Tasks, Wrap up and Settings; #41 to #44 fixed, waiting for a test. Every function of the old window is still there, once. Wrap up no longer repeats the streak line, and its Refresh is the only one.
+  - **Decisions:** the timeline has a lane for each mode. "Waiting for you" is above Day's columns. Private is `#C9D1DE`. The page draws the window's shape, so macOS's title bar is gone but its buttons stay. The light is weaker than at the notch, and fields have no fill, because quiet text over the light was only 3.2 to 1. The content security policy is now in every window, in dev too. Inter is named but not shipped.
+  - **Checks:** `cargo test`: 133 passed, 0 failed, 2 skipped, and the fetcher's 1. `npm test`: 3 passed. `npm run build` passes. In Chrome without a window, with made-up data: 8 kinds of day, 4 views, 5 sizes, letters up to 28 px: one thing scrolls, nothing is cut off, no policy or script error. Focus kept in every list that changed by itself.
+  - **Real window:** a copy with its own identifier, data and HOME ran twice for about 10 seconds while the screen was locked: 1180 × 685, at least 560 × 420, see-through corners, the three buttons in line with the views' names, no policy error in any window, and an inline script, a foreign picture and a foreign address were refused. "End the break" in Day ended it.
+  - **Not checked:** the keyboard, dragging and the edge of the window on an unlocked screen, VoiceOver, "End the break" in the menu by a click, and a release build.
+- **Jan 1, 2027 · lead:** the user agreed to ship Inter. New dependency `@fontsource-variable/inter` 6.0.3 (fonts only, SIL Open Font License), because design.md asks for Inter and it must work offline. `src/font.css` takes three of its files: Latin, extended Latin, Vietnamese.
+- **Jan 1, 2027 · tester, step 3.4:** it passes and can be committed. #41 to #44 are closed. New, all low: #45, #46 and #47. "Needs the user" is one list of 18 points now, written for an update over the app from step 2c.
+  - **Real window,** in a copy with its own identifier, data and HOME, each run with the screen unlocked before and after: it opened with the keyboard, kept it through a card in the notch and the pet in the middle, and gave it back each time it was hidden. The strip, both cards and the slime never took it. 1180 × 685, at least 560 × 420, macOS's buttons in line with the views' names. macOS draws nothing behind the page's corners: 0 of 9,600 points at the edge, and all 9,600 with an ordinary background.
+  - **Processor:** WindowServer 1.1 to 1.7% with the window open at rest and 1.0 to 1.4% with it hidden; the app 0.2% at most.
+  - **Update:** a made-up database at version 4 was upgraded to 6 by the app itself. Every row of every table was kept, and the copy `pet.db.v4` is the same as the old file.
+  - **Security:** in all windows an inline or foreign script, style, picture, frame and address were refused, and 10 Tauri calls the pages do not need. Correction to the builder's note: the app window reports two refused inline styles at each load. They are WebKit's own, inside the two pick lists, and change nothing.
+  - **Numbers:** 400 random days in Rust and 354 in Chrome, also empty, past midnight and with both clock changes: total, bar, timeline and apps agree, in Day and in Wrap up, and nothing Private has a name. On the night the clocks go back, the hour that comes twice is drawn twice as wide, without a second "1 AM".
+  - **Inter** loads from inside the app in all windows, nothing goes to the network, and its license is in the build. 597 made-up cards at the notch and 513 in the middle fit their frames, in all voices.
+  - **The focus keeper:** 4.5 million random samples gave the last commit's answers wherever the clock was not set back.
+  - **Checks:** `cargo test` 133 and the fetcher's 1 passed, 2 skipped; `npm test` 3; `npm run build` passes, `npm audit` is clean, no private data in the diff or the new files.
+  - **Not checked:** real clicks and dragging, the corners by eye, VoiceOver itself, full screen, an outside screen, and a signed release build.
+- **Jan 1, 2027 · lead:** 3.4 passed and is committed, so step 3 is complete. The installable app in `release/` is built from that commit. #45 to #47 go into 3b.

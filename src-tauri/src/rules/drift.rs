@@ -52,8 +52,8 @@ impl Drift {
     // shortcut: one sample that is not drift ends the stretch, so a 5-second look at the notes starts
     // the ladder again from nothing. Let a short return keep the count if that gets gamed.
     fn update(&mut self, now: i64, drifting: bool, what: &str, music: bool) -> DriftState {
-        if self.last.is_none_or(|last| now - last > GAP_SECS) {
-            *self = Drift::default(); // a break or a closed lid: nothing carries across it
+        if !self.last.is_some_and(|last| (0..=GAP_SECS).contains(&(now - last))) {
+            *self = Drift::default(); // a break, a closed lid or a clock set back: nothing carries across it
         }
         self.last = Some(now);
         self.music_since = music.then(|| self.music_since.unwrap_or(now));
@@ -126,13 +126,15 @@ impl Keeper {
     fn update(&mut self, now: i64, s: Sample) -> Watch {
         let gap = self.last.map_or(AWAY_SECS, |last| now - last);
         self.last = Some(now);
+        let counts = (0..=GAP_SECS).contains(&gap); // not a nap, and not a clock that was set back
         if gap >= AWAY_SECS || s.relax_declared {
             self.off();
-        } else if matches!(s.mode, Some(Mode::Study | Mode::Work)) && !s.drifting && !s.music && gap <= GAP_SECS {
+        } else if matches!(s.mode, Some(Mode::Study | Mode::Work)) && !s.drifting && !s.music && counts {
             self.earned += gap;
         }
-        if gap > GAP_SECS || s.mode == Some(Mode::Life) {
-            self.on_since = self.on_since.map(|since| since + gap); // a nap or an errand does not bring the break suggestion closer
+        if !counts || s.mode == Some(Mode::Life) {
+            // a nap or an errand does not bring the break suggestion closer, and a clock set back does not push it away
+            self.on_since = self.on_since.map(|since| since + gap);
         }
         if self.on_since.is_none() && self.earned >= ON_AFTER {
             self.on_since = Some(now);
@@ -334,6 +336,23 @@ mod tests {
         let mut keeper = on_keeper();
         samples(&mut keeper, 305, 300, &RELAX);
         assert!(!keeper.update(1000, STUDY).drift.returned);
+    }
+
+    #[test]
+    fn a_clock_set_back_costs_nothing() {
+        // four minutes of study, the clock goes back an hour, and one more minute turns it on
+        let mut keeper = Keeper::default();
+        samples(&mut keeper, 10_000, 240, &STUDY);
+        let states = samples(&mut keeper, 10_240 - 3600, 60, &STUDY);
+        assert_eq!((states[&6695].on, states[&6700].on), (false, true));
+        // while it is on: the ladder starts again, and the break suggestion keeps its 50 minutes of work
+        let mut keeper = Keeper::default();
+        samples(&mut keeper, 10_000, 300, &STUDY);
+        samples(&mut keeper, 10_305, 200, &RELAX);
+        let states = samples(&mut keeper, 6_900, 120, &RELAX);
+        assert_eq!((states[&6900].step(), states[&6930].step(), states[&7020].step()), (0, 1, 2));
+        let breaks: Vec<i64> = samples(&mut keeper, 7_025, 3600, &STUDY).into_iter().filter(|(_, s)| s.take_break).map(|(t, _)| t).collect();
+        assert_eq!(breaks, [6_900 + 3000 - 505]); // 505 s were over before the clock changed
     }
 
     #[test]

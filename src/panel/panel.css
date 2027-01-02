@@ -1,57 +1,31 @@
-/* Palette comes from the pet: its teal body (--pond) and its milestone stars (--star).
-   Fonts are macOS system faces only: the app must work offline. */
-:root {
-  --paper: #f1f6f6;
-  --surface: #ffffff;
-  --ink: #12303a;
-  --muted: #56737a;
-  --line: #d3e0e2;
-  --pond: #3993af;
-  --star: #b07c00;
-  --late: #c2452d;
-  /* the recap's modes; checked against --surface with the dataviz palette validator */
-  --study: #2a78d6;
-  --work: #eb6834;
-  --relax: #1baf7a;
-  --life: #b794e8; /* design.md; the same in the dark */
-  /* the heatmap's shades, light to dark; checked as an ordinal ramp against --surface */
-  --heat-1: #86b6ef;
-  --heat-2: #5598e7;
-  --heat-3: #256abf;
-  --heat-4: #104281;
-  /* the same four steps for a day of mostly Work, around --work */
-  --heat-work-1: #efa07a;
-  --heat-work-2: #e97843;
-  --heat-work-3: #c9501f;
-  --heat-work-4: #8a3210;
-  color-scheme: light dark;
-}
+/* Sizes and colors are in docs/design.md, in points at the normal text size: 1rem is 16. */
+@import "../font.css";
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #0f2229;
-    --surface: #18323b;
-    --ink: #e6f1f2;
-    --muted: #9db6bb;
-    --line: #2b4852;
-    --star: #ffd166;
-    --late: #ffa08c;
-    --study: #3987e5;
-    --work: #d95926;
-    --relax: #199e70;
-    --heat-1: #1c5cab;
-    --heat-2: #3987e5;
-    --heat-3: #6da7ec;
-    --heat-4: #b7d3f6;
-    --heat-work-1: #a8431a;
-    --heat-work-2: #d95926;
-    --heat-work-3: #ea8a61;
-    --heat-work-4: #f6c4ad;
-  }
+:root {
+  --section: #ffffff11; /* white at 6.5% */
+  --control: #ffffff1f; /* 12% */
+  --picked: #ffffff33; /* 20% */
+  --divider: #ffffff1a; /* 10% */
+  --edge: #ffffff66; /* around what you type in or pick from: 40%, 3.8 to 1 */
+  --text: #f5f7fb;
+  --second: #d9dfea;
+  --quiet: #9aa6ba;
+  --due: #f2be78;
+  --late: #ffa08c;
+  --star: #ffd166;
+  --focus: #8db6f7;
+  --study: #6fa5f5;
+  --work: #f08a5d;
+  --relax: #4cc596;
+  --life: #b794e8;
+  --private: #c9d1de;
+  --unknown: #5c6577;
+  color-scheme: dark;
 }
 
 * {
   box-sizing: border-box;
+  margin: 0;
 }
 
 /* layout rules below set display, which would otherwise un-hide [hidden] elements */
@@ -60,343 +34,325 @@
 }
 
 body {
-  margin: 0;
-  padding: 0 16px 16px;
-  background: var(--paper);
-  color: var(--ink);
-  font: 15px/1.45 ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--text);
+  font: 500 0.875rem/1.45 var(--font);
+  -webkit-font-smoothing: antialiased;
   user-select: none;
   cursor: default;
 }
 
-h1,
-h2,
-p,
-ol,
-ul {
-  margin: 0;
-  padding: 0;
+/* the window itself is see-through (tauri.conf.json), so this is its shape. Not on the body: a page paints the
+   body's background into its corners too */
+body::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 20px;
+  box-shadow: inset 0 0 0 1px var(--control); /* so that it ends somewhere on a dark desktop */
+  /* the calm light, weaker than on a card: any text may be scrolled over it */
+  background:
+    radial-gradient(60% 144px at 30% 102%, #3b6cf05c, transparent),
+    radial-gradient(60% 144px at 72% 102%, #7a5cf04d, transparent),
+    #000;
 }
 
 h1 {
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1.25;
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
 h2 {
-  font-size: 13px;
+  font-size: 0.875rem;
   font-weight: 600;
-  color: var(--muted);
-  margin-bottom: 6px;
+  color: var(--quiet);
+}
+
+ol,
+ul {
+  padding: 0;
+  list-style: ""; /* not "none": VoiceOver in a web view would then not call it a list */
+}
+
+p,
+li,
+button,
+h1,
+h2 {
+  overflow-wrap: anywhere; /* a long name takes a second line and never pushes anything out */
+}
+
+.quiet {
+  color: var(--quiet);
+}
+
+.due {
+  color: var(--due);
+}
+
+.late {
+  color: var(--late);
+}
+
+/* for VoiceOver only */
+.spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- the window: its views at the top, and the one that is open, which scrolls ---- */
+
+header {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 10px 84px; /* clear of the red, yellow and green buttons */
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+
+#error:not(:empty) {
+  flex: none;
+  margin: 0 2rem 0.75rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--late);
+  border-radius: 1rem;
+  color: var(--late);
 }
 
 main {
-  display: grid;
-  gap: 20px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0.5rem max(2rem, 50% - 34.875rem) 2rem;
 }
 
-.muted {
-  color: var(--muted);
-  font-size: 13px;
-  margin-top: 6px;
+main > * {
+  flex: none;
 }
 
-.row {
+/* 720 and 380, and one below the other when they do not fit */
+.columns {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.columns.reverse {
+  flex-direction: row-reverse;
+}
+
+.wide {
+  flex: 720 1 34.1rem;
+}
+
+.side {
+  flex: 380 1 18rem;
+}
+
+.wide,
+.side,
+.recap {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.25rem 1.5rem;
+  border-radius: 1.25rem;
+  background: var(--section);
+}
+
+.row,
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   align-items: center;
+}
+
+.head {
+  flex-direction: row;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
 }
 
 /* ---- controls ---- */
 
 button,
-input {
+input,
+select {
   font: inherit;
   color: inherit;
 }
 
 button {
-  padding: 6px 14px;
-  border: 1.5px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
-  font-weight: 600;
+  min-height: 2.25rem;
+  padding: 0.3rem 1.125rem;
+  border: 0;
+  border-radius: 1.125rem;
+  background: var(--control);
   cursor: pointer;
 }
 
 button:hover {
-  border-color: var(--pond);
+  background: var(--picked);
 }
 
-input {
-  width: 3.6em;
-  padding: 4px 6px;
-  border: 1.5px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  text-align: center;
+button:active {
+  opacity: 0.7;
+}
+
+button:disabled {
+  color: var(--quiet);
+  cursor: default;
+}
+
+button.main {
+  background: #f3f6fc;
+  color: #0a0e17;
+  font-weight: 600;
+}
+
+/* a choice between views or lists */
+nav button,
+#task-filter button {
+  background: none;
+  color: var(--quiet);
+}
+
+nav button:hover,
+#task-filter button:hover {
+  background: var(--section);
+}
+
+nav button[aria-current],
+#task-filter button[aria-pressed="true"] {
+  background: var(--control);
+  color: var(--text);
+}
+
+:where(input:not([type="checkbox"]), select) {
+  min-height: 2.25rem;
+  padding: 0.3rem 0.75rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.75rem;
+  background-color: transparent; /* over the light, a hint on a lighter field would be too hard to read */
+}
+
+input::placeholder {
+  color: var(--quiet);
+  opacity: 1;
+}
+
+input[type="number"] {
+  width: 5.5rem;
+}
+
+input[type="checkbox"] {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--focus);
+}
+
+select {
+  appearance: none;
+  max-width: 100%;
+  padding-right: 2rem;
+  /* the arrow */
+  background-image: linear-gradient(45deg, transparent 50%, var(--quiet) 50%), linear-gradient(-45deg, transparent 50%, var(--quiet) 50%);
+  background-position: right 1.05rem center, right 0.75rem center;
+  background-size: 0.32rem 0.32rem;
+  background-repeat: no-repeat;
+}
+
+option {
+  background: #1c1c1e;
+}
+
+.tick {
+  display: flex;
+  gap: 0.625rem;
+  align-items: flex-start;
 }
 
 :focus-visible {
-  outline: 2px solid var(--pond);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
+main:focus-visible {
+  outline-offset: -3px;
+  border-radius: 0 0 20px 20px;
+}
+
 kbd {
-  font: inherit;
-  font-size: 13px;
   padding: 1px 6px;
-  border: 1.5px solid var(--line);
   border-radius: 6px;
-  background: var(--surface);
-}
-
-/* ---- view switcher ---- */
-
-nav {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 12px 0;
-  position: sticky;
-  top: 0;
-  background: var(--paper);
-  z-index: 2;
-}
-
-nav img {
-  margin-right: 4px;
-}
-
-nav button {
-  border-color: transparent;
-  background: none;
-  color: var(--muted);
-}
-
-nav button[aria-current] {
-  background: var(--surface);
-  border-color: var(--line);
-  color: var(--ink);
-}
-
-form {
-  display: grid;
-  gap: 12px;
+  background: var(--control);
+  font: inherit;
 }
 
 /* ---- lists ---- */
 
-.rows {
-  list-style: none;
-}
-
-.rows li {
+.rows > li {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
   align-items: center;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+  min-height: 2.5rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--divider);
   font-variant-numeric: tabular-nums;
 }
 
-.rows li > :last-child {
-  margin-left: auto;
-}
-
-.rows .empty {
-  color: var(--muted);
+.rows > li:last-child {
   border: 0;
 }
 
-/* a section that folds shut (Settings, "What the pet has learned") */
-summary {
-  cursor: pointer;
+.empty {
+  color: var(--quiet);
 }
 
-summary h2 {
-  display: inline;
+/* ---- one day: the total, the bar with its key, the timeline, and the apps and sites ---- */
+
+.total {
+  color: var(--text);
+  font-weight: 500;
 }
 
-/* ---- tasks ---- */
-
-#task-head,
-.head {
-  justify-content: space-between;
-  margin-bottom: 6px;
-}
-
-#task-head h2,
-.head h2 {
-  margin: 0;
-}
-
-#task-filter {
-  gap: 4px;
-}
-
-#task-filter button {
-  padding: 2px 10px;
-  font-size: 13px;
-  border-color: transparent;
-  background: none;
-  color: var(--muted);
-}
-
-#task-filter button[aria-pressed="true"] {
-  background: var(--surface);
-  border-color: var(--line);
-  color: var(--ink);
-}
-
-#add-task {
-  margin-bottom: 4px;
-}
-
-/* the suggestion that a typed task is the same as an imported one */
-#tasks .merge {
-  padding: 1px 8px;
-  font-size: 13px;
-}
-
-#tasks .merge {
-  border-style: dashed;
-  color: var(--muted);
-  text-align: left;
-}
-
-#tasks li {
-  flex-wrap: wrap;
-}
-
-/* the due date is closer than twice the work left */
-#tasks .soon {
-  padding: 0 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--star) 22%, transparent);
-  color: var(--star);
-  font-size: 12px;
+.total strong {
+  font-size: 2.25rem;
   font-weight: 600;
-  white-space: nowrap;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
-
-#task-text {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 10px;
-  text-align: left;
-}
-
-#tasks label {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  cursor: pointer;
-}
-
-#tasks input {
-  width: auto;
-  accent-color: var(--pond);
-}
-
-#tasks .muted,
-#tasks .late {
-  margin-top: 0;
-  font-size: 13px;
-  text-align: right;
-}
-
-#tasks .late,
-#waiting .late {
-  color: var(--late);
-}
-
-#stale {
-  color: var(--late);
-  font-size: 13px;
-  margin-top: 6px;
-}
-
-/* the details sit on the right; the delete button follows them */
-#tasks li > span {
-  margin-left: auto;
-}
-
-#tasks li > button {
-  margin-left: 0;
-  padding: 0 8px;
-  border-color: transparent;
-  background: none;
-  color: var(--muted);
-}
-
-#tasks li > button:hover {
-  color: var(--late);
-}
-
-#tasks li > .open {
-  font-size: 13px;
-}
-
-#tasks li > .open:hover {
-  color: var(--pond);
-}
-
-#tasks .done label {
-  color: var(--muted);
-  text-decoration: line-through;
-}
-
-/* ---- today's schedule, and the feed addresses in Settings ---- */
-
-#events li > :last-child {
-  margin-left: 0;
-}
-
-#events .when {
-  flex: none;
-  min-width: 8.5em;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.feed {
-  gap: 6px;
-  margin-bottom: 14px;
-}
-
-/* the address gets a row to itself; its buttons wrap underneath */
-.feed input {
-  flex: 1 1 100%;
-  min-width: 0;
-  padding: 6px 10px;
-  text-align: left;
-}
-
-.feed p {
-  margin-top: 0;
-  font-size: 13px;
-}
-
-.feed .late,
-#sync-result.late {
-  color: var(--late);
-}
-
-#sync-result {
-  margin: 0;
-  font-size: 13px;
-}
-
-#sync-result.ok {
-  color: #2e8b57;
-}
-
-/* ---- wrap up ---- */
-
-/* ---- recap: one bar of the day's modes; the list under it is the legend ---- */
 
 .mode-study {
   --mode: var(--study);
@@ -414,143 +370,415 @@ summary h2 {
   --mode: var(--life);
 }
 
-/* not kinds of work: Private and unknown time stay grey */
 .mode-private {
-  --mode: var(--muted);
+  --mode: var(--private);
 }
 
 .mode-unknown {
-  --mode: var(--line);
+  --mode: var(--unknown);
 }
 
-#mode-bar {
+.bar {
   display: flex;
   gap: 2px;
-  height: 14px;
-  margin: 10px 0 4px;
+  height: 0.875rem;
 }
 
-#mode-bar span {
+.bar span {
   min-width: 3px;
   border-radius: 4px;
   background: var(--mode);
 }
 
-#balance li:not(.empty)::before {
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.key li:not(.empty)::before {
   content: "";
-  flex: none;
-  width: 10px;
-  height: 10px;
+  display: inline-block;
+  width: 0.625rem;
+  height: 0.625rem;
+  margin-right: 0.5rem;
   border-radius: 3px;
   background: var(--mode);
 }
 
-/* ---- streak: the fire is grey until today counts ---- */
+.key span {
+  color: var(--quiet);
+}
+
+/* a lane for each mode, so it can be read without the colors */
+.timeline {
+  --names: 5rem;
+  position: relative;
+  padding-bottom: 1.5rem;
+}
+
+.lanes li {
+  display: grid;
+  grid-template-columns: var(--names) 1fr;
+  align-items: center;
+  min-height: 1.5rem;
+}
+
+.track {
+  position: relative;
+  height: 0.875rem;
+}
+
+.track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 3px;
+  border-radius: 3px;
+  background: var(--mode);
+}
+
+.hours {
+  position: absolute;
+  inset: 0 0 0 var(--names);
+  color: var(--quiet);
+  font-size: 0.75rem;
+}
+
+.hours span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  translate: -50%;
+  display: flex;
+  align-items: flex-end;
+  line-height: 1rem;
+  white-space: nowrap;
+  background: linear-gradient(var(--divider), var(--divider)) 50% 0 / 1px calc(100% - 1.25rem) no-repeat;
+}
+
+.usage {
+  columns: 2 15rem;
+  column-gap: 2rem;
+}
+
+.usage li {
+  flex-wrap: nowrap;
+  break-inside: avoid;
+}
+
+.usage li span:last-child {
+  flex: none;
+  color: var(--quiet);
+}
+
+/* ---- Day ---- */
+
+#now {
+  text-align: right;
+}
+
+@media (max-width: 48rem) {
+  #now {
+    text-align: left; /* it is below the title then */
+  }
+}
+
+#mode-note {
+  margin-top: 0.25rem;
+}
+
+#break {
+  padding-block: 0.75rem;
+}
+
+/* the same amber dot as in the notch */
+#waiting h2::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: var(--due);
+  vertical-align: 1px;
+}
+
+#waiting-list .what {
+  flex: 1 1 16rem;
+}
+
+#waiting-list strong {
+  display: block;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+#waiting-list .row {
+  max-width: 100%;
+}
+
+#waiting-list button {
+  max-width: min(20rem, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap; /* the whole name is beside it */
+}
 
 #streak {
-  display: flex;
-  gap: 14px;
+  flex-flow: row wrap;
+  gap: 0.75rem 1rem;
   align-items: center;
 }
 
-#streak > div {
+#streak img {
+  flex: none;
+}
+
+#streak div {
   flex: 1;
+  min-width: 9rem;
 }
 
 #streak strong {
-  font-size: 28px;
-  line-height: 1;
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
 #streak-stars {
   color: var(--star);
 }
 
-#streak progress {
+#streak-line {
+  flex: 1 0 100%;
+}
+
+progress {
+  appearance: none;
   display: block;
   width: 100%;
-  height: 8px;
-  margin-top: 6px;
-  accent-color: var(--pond);
+  height: 0.5rem;
+  margin-top: 0.25rem;
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--control);
 }
 
-#fire.unlit {
-  filter: grayscale(1);
-  opacity: 0.5;
+progress::-webkit-progress-bar {
+  background: none;
 }
 
-#wrap-streak {
-  margin-top: -12px;
+progress::-webkit-progress-value {
+  border-radius: 1rem;
+  background: var(--focus);
 }
 
-/* ---- heatmap: a column per week, a square per day ---- */
+/* a whole row that leads to its task */
+#left li {
+  padding: 0;
+}
 
+#left button {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  justify-content: space-between;
+  margin: 0 -0.75rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.75rem;
+  background: none;
+  color: var(--second);
+  text-align: left;
+}
+
+#left button:hover {
+  background: var(--section);
+}
+
+#ask-list li {
+  display: block;
+  padding-block: 0.6rem;
+}
+
+#ask-list .row {
+  gap: 0.25rem;
+  margin-top: 0.4rem;
+}
+
+#ask-list button {
+  flex: 1 0 auto;
+  padding-inline: 0.5rem;
+}
+
+/* ---- Tasks ---- */
+
+#task-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.task label {
+  flex: 1 1 14rem;
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+}
+
+.task small {
+  display: block;
+  font-size: inherit;
+}
+
+.task.done label {
+  color: var(--quiet);
+  text-decoration: line-through;
+}
+
+.task .row {
+  gap: 0.25rem;
+}
+
+.task button {
+  text-align: left;
+}
+
+.task [data-key$=":delete"] {
+  background: none;
+  color: var(--quiet);
+}
+
+.task [data-key$=":delete"]:hover {
+  color: var(--late);
+}
+
+.soon {
+  padding: 0 0.5rem;
+  color: var(--due);
+}
+
+#events li {
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+
+.when {
+  flex: none;
+  min-width: 10.5em;
+  color: var(--quiet);
+}
+
+/* ---- Wrap up ---- */
+
+#recap-title {
+  color: var(--text);
+  font-size: 1.1875rem;
+}
+
+/* a column per week, a square per day */
 #heat {
+  --day: min((100cqw - 4.5rem) / 18, 1.625rem);
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(7, 16px);
-  grid-auto-columns: 16px;
-  gap: 3px;
+  grid-template-rows: repeat(7, var(--day));
+  grid-auto-columns: var(--day);
+  gap: 0.25rem;
+  padding: 3px; /* room for the ring around a picked day */
+  margin: -3px;
+}
+
+section:has(> #heat) {
+  container-type: inline-size;
 }
 
 #heat button {
+  min-height: 0;
   padding: 0;
-  border: 0;
-  border-radius: 4px;
+  border-radius: 5px;
 }
 
 #heat [aria-pressed="true"] {
-  outline: 2px solid var(--ink);
-  outline-offset: 1px;
+  box-shadow: 0 0 0 2px #000, 0 0 0 3.5px var(--text);
 }
 
 .heat-key span {
   display: inline-block;
-  width: 10px;
-  height: 10px;
+  width: 0.625rem;
+  height: 0.625rem;
   margin: 0 1px;
   border-radius: 3px;
 }
 
-.l0 {
-  background: var(--line);
+/* darker to brighter with more hours: blue for mostly Study, orange for mostly Work */
+#heat .l0 {
+  background: var(--control);
 }
 
-.l1 {
-  background: var(--heat-1);
+:is(#heat, .heat-key) .l1 {
+  background: #2766bd;
 }
 
-.l2 {
-  background: var(--heat-2);
+:is(#heat, .heat-key) .l2 {
+  background: #3987e5;
 }
 
-.l3 {
-  background: var(--heat-3);
+:is(#heat, .heat-key) .l3 {
+  background: #6da7ec;
 }
 
-.l4 {
-  background: var(--heat-4);
+:is(#heat, .heat-key) .l4 {
+  background: #b7d3f6;
 }
 
-.work.l1 {
-  background: var(--heat-work-1);
+:is(#heat, .heat-key) .work.l1 {
+  background: #a8431a;
 }
 
-.work.l2 {
-  background: var(--heat-work-2);
+:is(#heat, .heat-key) .work.l2 {
+  background: #d95926;
 }
 
-.work.l3 {
-  background: var(--heat-work-3);
+:is(#heat, .heat-key) .work.l3 {
+  background: #ea8a61;
 }
 
-.work.l4 {
-  background: var(--heat-work-4);
+:is(#heat, .heat-key) .work.l4 {
+  background: #f6c4ad;
 }
 
-#error:not(:empty) {
-  margin-top: 16px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 1.5px solid #c2452d;
+/* ---- Settings ---- */
+
+section > button {
+  align-self: flex-start;
+}
+
+summary {
+  cursor: pointer;
+}
+
+summary h2 {
+  display: inline;
+}
+
+details p {
+  margin-top: 0.75rem;
+}
+
+.feed {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+/* the address gets a row to itself; its buttons wrap underneath */
+.feed input {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+#sync-result.ok {
+  color: var(--relax);
 }

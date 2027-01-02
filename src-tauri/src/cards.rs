@@ -176,6 +176,17 @@ fn midnight(now: DateTime<Local>) -> i64 {
     next.and_then(|at| at.and_local_timezone(Local).earliest()).map_or(now.timestamp() + 24 * 60 * 60, |at| at.timestamp())
 }
 
+/// "End the break", in the menu bar icon's menu and the app window. The keeper comes back on by its own rule.
+#[tauri::command(async)]
+pub(crate) fn end_break(app: AppHandle) {
+    notch::tell(&app, |pet, _| pet.break_until = 0);
+    if let Err(e) = save_until(&lock(&app.state::<Db>().0), BREAK_UNTIL, 0) {
+        eprintln!("the end of the break is not stored: {e}"); // the next start would bring it back, until midnight
+    }
+    crate::tray::refresh(&app);
+    changed(); // what waited because of it may open
+}
+
 /// At the start: what waited before waits in the notch again, and a break goes on.
 pub(crate) fn resume(app: &AppHandle) -> Result<(), String> {
     let _turn = lock(&TURN);
