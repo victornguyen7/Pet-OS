@@ -801,8 +801,7 @@ mod tests {
         store_feed(&conn, "canvas", &ok, "2026-10-04T14:00:00Z");
         let rows: i64 = conn.query_row("SELECT count(*) FROM task", [], |r| r.get(0)).unwrap();
         assert_eq!((tasks(&conn).unwrap().len(), rows), (0, 1));
-        // a typed task is really deleted, once Study Pet's history is in
-        conn.execute("INSERT INTO setting VALUES ('study_pet', '{}')", []).unwrap();
+        // a typed task is really deleted
         let typed = insert_task(&conn, &NewTask { title: "typed".into(), course: None, due_date: None, estimate_min: None }).unwrap();
         remove_task(&conn, typed).unwrap();
         assert_eq!(conn.query_row("SELECT count(*) FROM task", [], |r| r.get::<_, i64>(0)).unwrap(), 1);

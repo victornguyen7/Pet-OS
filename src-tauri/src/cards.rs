@@ -589,7 +589,6 @@ mod tests {
         let lab = task(&conn, "Lab", 1);
         let first = due(lab).remove(0);
         conn.execute("UPDATE card SET answer = 'start:1', closed_at = show_at WHERE id = ?1", [first.id]).unwrap(); // answered
-        conn.execute("INSERT INTO setting VALUES ('study_pet', '{}')", []).unwrap(); // from then on a typed task is really deleted
         remove_task(&conn, lab).unwrap();
         assert_eq!(task(&conn, "Lab again", 1), lab); // SQLite gives the number again
         let second = due(lab).remove(0);

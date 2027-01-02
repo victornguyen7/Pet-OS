@@ -29,7 +29,7 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | 3.3 | The cards | Done, tested by a second agent, fixes retested by a third; hand checks wait for the user |
 | 3.4 | The black app window; issues 41 to 44 | Done, tested by a second agent; hand checks wait for the user |
 | 3b | Classifier and fixes; issues 45 to 52 | Done, tested by a second agent, fixes retested by a third; issues 53 to 56 fixed and tested; hand checks wait for the user |
-| 4 | Move the history, measure a day | Import done, tested by a second agent, fixes retested by a third; issues 65 to 67 in progress, then a new app. The real import and the measured day wait for the user |
+| 4 | Move the history, measure a day | Import done and tested; the app in `release/` has it. The real import, the hand checks and the measured day wait for the user |
 | 4b | Retraining from fixes | Waits for a few weeks of fixes |
 | 5 | Agent | Dropped: the user's own classifier is the only model |
 | 6 | Publish | Not started |
@@ -56,14 +56,13 @@ npm run tauri build -- --bundles app --config src-tauri/tauri.daily.conf.json   
 
 ## Needs the user
 
-Checks nobody else can do. Everything takes about an hour and three quarters, after a build of a few minutes: the window 15 minutes, the notch and its cards 50, staying on 25, the classifier 15. If time is short, do the eight marked **(matters most)**, about an hour. Write down any point that fails, with its number.
+Things nobody else can do. First the take-over, steps A to G in this order, once: about 20 minutes, and then a day of measuring. After that the hand checks 2 to 21, on any day: about an hour and three quarters, or an hour for the seven marked **(matters most)**. Write down anything that fails, with its letter or number. (In the log before January 2, steps D to G are "points 22 to 25", and C is "point 1".)
 
-**Before you start**
+### The take-over: from the app of step 2c to this one
 
-- Quit Study Pet, and leave it closed until you are done: both apps use `Option+Shift+P` and `Option+Shift+L`, and both would note your day. Nothing here changes Study Pet or its data.
-- **Quit Pet Agent** in the menu of its menu bar icon, if it is there, and wait until the icon is gone. Without this the old program goes on while its file is replaced.
+**A. Note and quit.** In Study Pet, note today's streak and freezes, and the study minutes of two older days on which Pet Agent did not run. Then quit Study Pet, and quit Pet Agent in the menu of its menu bar icon; wait until both are gone. Leave Study Pet closed from now on, but for the look in step E: both apps use `Option+Shift+P` and `Option+Shift+L`, and what Study Pet notes after step D does not come in any more.
 
-**Install.** This brings steps 3 and 3b at once. The lead first builds the tested app into `release/`, which git ignores. The lines move it out, so they work once for each build: "No such file or directory" means that it is already in Applications. macOS may ask for your password, to use the "Study Pet Local Signing" key.
+**B. Install the app, and put the classifier beside its data.** The lead first builds the tested app into `release/`, which git ignores. Do not open it in there: macOS would start it from there from then on. Then run both blocks, before you open the app. macOS may ask for your password, to use the "Study Pet Local Signing" key.
 
 ```bash
 cd ~/PetAgent &&
@@ -72,14 +71,59 @@ rm -rf "/Applications/Pet Agent.app" &&
 mv "release/Pet Agent.app" /Applications/
 ```
 
-Do not open the app inside `release/`: macOS would start it from there from then on.
+These lines move the app out of `release/`, so they work once for each build: "No such file or directory" means that it is already in Applications.
+
+```bash
+mkdir -p ~/Library/"Application Support"/com.hiennguyen.petagent &&
+~/PetAgent/.venv/bin/python ~/PetAgent/training/export_json.py &&
+install -m 600 ~/PetAgent/data/model.json ~/Library/"Application Support"/com.hiennguyen.petagent/model.json
+```
+
+Only you can read that file. Pet Agent reads it at its start: after a newly trained model run this block again, then Quit Pet Agent and open it.
+
+**C. First look.** Open Pet Agent in Applications.
+
+- The app window is black, with Day in front, and typing works in it. The pet has no window of its own any more: it sits at the notch. There is no Dock icon.
+- Your tasks, streak and answers are still there, and there is no first message. The old data was copied to `pet.db.v4` and then brought up to date; the older app cannot open the new file. (Only where Pet Agent was never opened before, one message says that it stays on and what it notes: choose OK.)
+- This prints `state = running`: `launchctl print gui/$(id -u)/com.hiennguyen.petagent | grep -m1 "state ="`
+- **Needed for step D:** at the end of "What the pet has learned", Settings says "In use: your classifier from December 30, 2026". If not, do the second block of step B, Quit and open the app. Without it the import does not know all of your sites with many kinds of pages.
+
+**D. Bring in Study Pet's history.** In Settings choose "Bring in Study Pet's history", then "Bring it in". Within about a minute it shows the days, tasks and answers.
+
+- No such button: this is an older build. Stop and tell the lead.
+- It says that Study Pet is open: quit it and try again. Nothing was changed.
+- macOS asks whether Pet Agent may open another app's data: that is this step. Allow it.
+- It says that something could not be read: send that line to the lead.
+
+**E. Compare.** In Wrap up the two older days have the same minutes, unless LinkedIn or another site with a new rule was open on them, or an app or site that has another answer in Pet Agent. The streak is usually the same or longer, because Pet Agent's own days count too. It can be shorter: LinkedIn was Work and is Life now, and days that both apps noted are counted again. If it is, write down which day lost minutes. Every task is there once; a typed task that you deleted in only one of the two apps is there too, and can be deleted again. Open Study Pet: it is as it was. Quit it again.
+
+To go back to before step D, choose Quit in the icon's menu, wait until the icon is gone, run this, and open Pet Agent. What it noted since then is only in `pet.db.after-import`. Then step D can be done again.
+
+```bash
+cd ~/Library/"Application Support"/com.hiennguyen.petagent &&
+mv pet.db pet.db.after-import && cp pet.db.before-import pet.db
+```
+
+**F. Connect again.** Google sign-in needs the daily app's own copy of the client file, which only you can read. It needs no restart:
+
+```bash
+install -m 600 ~/PetAgent/google_client.json ~/Library/"Application Support"/com.hiennguyen.petagent/google_client.json
+```
+
+Then connect Canvas and Google Calendar in Settings, under Imports, and sync: no assignment is there twice.
+
+**G. Measure a day (A-12).** Run this in Terminal in the morning and leave its window open. It ends by itself after 24 hours, or with Ctrl-C, and prints the result; send that to the lead. It notes numbers only. Take a day without the hand checks 14 to 18: they end the app on purpose.
+
+```bash
+python3 ~/PetAgent/tools/measure_day.py
+```
+
+**Which pet starts at login.** Pet Agent starts at every login. Run only one of the two: with both, you get double nudges, and the one that started first has the shortcuts. Take Study Pet out of System Settings, General, Login Items, if it is listed there. To go back to Study Pet, turn "Stay on all the time" off, Quit Pet Agent and open Study Pet.
+
+### Hand checks
 
 **The window**
 
-1. **First look (matters most).** Open Pet Agent in Applications. The app window is now black, with Day in front, and typing works in it. The pet is no longer in a window of its own: it sits at the notch. There is no Dock icon.
-   - **Over the app from step 2c** there is no first message. Your tasks, streak and answers are still there: the old data is copied to `pet.db.v4` first and then brought up to date. The older app cannot open the new file.
-   - **If Pet Agent was never opened on this Mac,** one message says that it stays on and what it notes. Choose OK. macOS may say that a background item was added.
-   - This prints `state = running`: `launchctl print gui/$(id -u)/com.hiennguyen.petagent | grep -m1 "state ="`
 2. **Shape and sizes.** All four corners are round, without a light corner, a second line or a gray bar. The red, yellow and green buttons are in line with "Day". Dragging the black beside the views' names moves the window, and a double-click there zooms it. Make it as small as it goes, then full screen: nothing is cut off, and only the view scrolls.
 3. **Hide and show.** Press Cmd+Q, and open the window again with "Open app" in the icon's menu. Do the same with Cmd+W and the red button. Each only hides it, and typing goes back to the app you used before. "Hide pet" and `Option+Shift+P` both hide and show the pet. With the window hidden, open Pet Agent in Applications again, once from another Space: the window comes to the front, and there is still one pet and one icon.
 4. **Keys only.** Press Tab from "Day" on: a blue ring shows where you are, and Return presses it. In Wrap up the arrow keys go from day to day in the squares.
@@ -110,47 +154,19 @@ Do not open the app inside `release/`: macOS would start it from there from then
 
 **The classifier and fixes (step 3b)**
 
-Put the model beside the daily app's data, then Quit Pet Agent and open it again, because the file is read at the start. Only you can read it. The first line is needed once for each newly trained model; it was run for the one of December 30, and running it again does no harm.
-
-```bash
-~/PetAgent/.venv/bin/python ~/PetAgent/training/export_json.py
-install -m 600 ~/PetAgent/data/model.json ~/Library/"Application Support"/com.hiennguyen.petagent/model.json
-```
-
-Points 19 to 21 also need the Chrome extension: load `extension/` as described under "Commands", if it is not in Chrome yet (it has not changed since step 1), open a page on GitHub or Google Docs, and say yes when it asks about the site.
+Points 19 to 21 need the Chrome extension: load `extension/` as described under "Commands", if it is not in Chrome yet (it has not changed since step 1), open a page on GitHub or Google Docs, and say yes when it asks about the site.
 
 19. **The model (matters most).** Settings, "What the pet has learned", says "In use: your classifier from December 30, 2026". Open a page on the site you allowed, and wait a minute: in Day, under "Pages today", it has a mode with "a guess", or "Unknown". If one says "Relax, a guess" (not on Reddit, which always nudges then), stay on it for 2 minutes with the eyes open: if the classifier is very sure, the same small card as for a Relax site opens, with the name of the site, and if not, nothing comes.
 20. **One click (matters most).** Pick another mode for the newest page: the button lights up, and the timeline and the total follow at once, without 3 minutes. If the app says that the page has changed, it got another title since the list was drawn, and nothing was stored: the list now shows the new one, so click once more, with a single click. Quit and open the app: the label is still there. "Forget" the page in Settings: the guess is back.
 21. **A question about one page.** With the eyes closed, and after every waiting card is answered, leave a page that says "Unknown" in front for 3 minutes, on a site with all kinds of pages: GitHub, Google Docs, a Google search, ChatGPT or Claude. Within a minute more a card asks "What is this page for?" with one button outlined. On a site the pet does not know, the card asks about the whole site instead. If no page is "Unknown", skip this. From the second day on, one card a day asks about a page of the day before that you have not labeled, without a guess. While it waits, that page is not under "Pages today", so that its guess does not show.
 
-**Study Pet's history and the full day (step 4)**
-
-Needs an app built with step 4. Do point 22 once, when you want Pet Agent to take over.
-
-22. **Bring it in (matters most).** In Study Pet, note today's streak and freezes, and the study minutes of two older days on which Pet Agent did not run. Leave Study Pet open and choose "Bring in Study Pet's history" in Pet Agent's Settings, then "Bring it in": it says that Study Pet is open, and nothing changes. Quit Study Pet and do it again. Within about a minute it shows the days, tasks and answers. If macOS asks whether Pet Agent may open another app's data, that is this step.
-23. **Compare.** In Wrap up the two older days have the same minutes, unless LinkedIn or another site with a new rule was open on them, or an app or site that has another answer in Pet Agent. The streak is usually the same or longer, because Pet Agent's own days count too. It can be shorter: LinkedIn was Work and is Life now, and days that both apps noted are counted again. If it is, write down which day lost minutes. If the result under the button says that something could not be read, send that line to the lead. Every task is there once. Open Study Pet: it is as it was. Quit it again.
-24. **Connect again.** Under Imports connect Canvas and Google Calendar, and sync: no assignment is there twice.
-25. **A full day (A-12).** Run the line below in Terminal in the morning and leave its window open. It ends by itself after 24 hours, or with Ctrl-C, and prints the result; send that to the lead. It notes numbers only.
-    `python3 ~/PetAgent/tools/measure_day.py`
-
-**To go back to before point 22,** choose Quit in the icon's menu, wait until the icon is gone, run this, and open Pet Agent. What Pet Agent noted since then is only in `pet.db.after-import`.
-
-```bash
-cd ~/Library/"Application Support"/com.hiennguyen.petagent &&
-mv pet.db pet.db.after-import && cp pet.db.before-import pet.db
-```
-
 **Later, in daily use**
 
-- **Calendar.** For Google sign-in, give the daily app its own copy of the client file, which only you can read, then choose "Sign in with Google" in Settings. It needs no restart.
-  `install -m 600 ~/PetAgent/google_client.json ~/Library/"Application Support"/com.hiennguyen.petagent/google_client.json`
-  Then turn Wi-Fi off and choose "Sync now": Settings shows the error. Turn it on and sync again: the error is gone.
+- **Calendar.** Turn Wi-Fi off and choose "Sync now": Settings shows the error. Turn it on and sync again: the error is gone.
 - **A task's page (from step 3.1 on).** With Canvas connected, choose "Open" beside a task: the assignment itself opens in the browser, not a calendar page.
 - **Chrome pages.** With the extension from point 19, it asks about each site again.
 - **A night.** Close the lid in the evening with windows open. In the morning yesterday and today show nothing for the night, and Settings shows a sync from about a minute after you opened the lid. Up to 5 minutes too much would be issue #21.
 - **Idle.** After 6 minutes without touching the Mac, and no sound in Chrome, the slime is an outline with closed eyes.
-
-**Which pet starts at login.** Pet Agent starts at every login. Run only one of the two day to day: with both, you get double nudges, and the one that started first has the shortcuts. To use Pet Agent, take Study Pet out of System Settings, General, Login Items, if it is listed there. To go back to Study Pet, turn "Stay on all the time" off, Quit Pet Agent and open Study Pet.
 
 **To remove it all again** (this deletes what Pet Agent recorded; Study Pet is not touched), choose Quit first, then run the lines below. An error from the first one only means that it was not loaded.
 
@@ -463,3 +479,18 @@ The names must end in `petagent`: `com.hiennguyen.pet` is Study Pet. In Keychain
   - **Checks:** `cargo test`: 187 passed, 0 failed, 3 skipped, and the fetcher's 1, in a copy with a stand-in for the Keychain. `npm test`: 3 passed. `npm run build` passes, `npm audit` finds 0. No private site in 261 added lines and 6 new files.
   - **Not checked:** the real history, whether macOS asks before the folder is read, VoiceOver, real clicks, the real Keychain, and the measurement over a real sleep or of the real app.
 - **Jan 2, 2027 · lead:** step 4 passed and is committed. #65 to #67 are fixed and tested before the app with the import goes into `release/`.
+- **Jan 2, 2027 · fixer, step 4:** #65 to #67 fixed, waiting for a test. Made-up data only: Study Pet's real data was not opened, listed or looked at.
+  - **#65:** the hiding of typed tasks is gone from `remove_task`, the import, two test setups and `architecture.md`; `tasks.rs` is as it was before step 4. A typed task deleted in Pet Agent comes back if Study Pet still has it. If it gets a deleted task's number, it does not meet that task's card (#36). No migration: in the whole git history only `0ba45eb` has the hiding, and the app in `release/` was built before it, by its file date.
+  - **#66:** `expire` is the first line of `join`. The new test fails without it.
+  - **#67:** point 22 is now four short steps: note, quit both and install, look at the classifier, bring in. Trying it with Study Pet open is no longer asked of the user; the testers did that in a copy of the app.
+  - **Checks:** `cargo test`: 188 passed, 0 failed, 3 skipped, and the fetcher's 1; 1 is new, 1 rewritten. `npm test`: 3 passed. `npm run build` passes.
+  - **Seen, not changed:** three older import tests fail when the Mac's time zone is far from New York: `a_file_of_every_old_version_comes_in` in Kiritimati and Kolkata, `answers_settings_and_declarations` and `answers_for_mixed_sites_stay_out_and_no_old_day_gets_lower` at UTC-12. They fail the same way without these fixes; why was not looked into.
+  - **Not checked:** the app itself was not run, and the new steps of point 22 were not tried by hand.
+- **Jan 2, 2027 · tester, fixes of #65 to #67:** all three pass and are closed. The app can be built. New: #68 and #69, both low. Made-up data only: Study Pet's real data was not opened, listed or looked at.
+  - **Time zones:** the import tests in 14 zones: 6 pass whole, 8 do not, each because of the test's own hours (#69). With those hours moved into the day they pass. 128 made-up histories, each written in one zone and brought in in another (8 pairs of zones), and 24 more of a stay at home or of a move in the middle: no second lost or twice in the 128. Without Pet Agent's own notes and changed sites, every day and streak was the same as Study Pet's own code counts in that zone. What a move does to the days is #68.
+  - **The app itself,** a release build of a scratch copy with its own name, folder and a stand-in for the Keychain: a version 4 file made with the code of `0e3babb` became version 7 with every row kept and its copy the same; the made-up model was in use. Through the buttons of the page: one refusal while the file was open, nothing changed, then October 3 to January 1 came in. All 86 days and the streak of 85 with its freezes were as counted by hand, also after the second start and after all days were counted again. A second import was refused, Quit ended with code 0, and the made-up Study Pet file kept its bytes and times.
+  - **"Needs the user"** is now steps A to G for the take-over, then the hand checks 2 to 21. Before, the app was installed twice, the model came after the import's first mention, and the day of measuring could fall on the checks that kill the app.
+  - **Checks:** `cargo test`: 188 passed, 0 failed, 3 skipped, and the fetcher's 1. `npm test`: 3 passed. `npm run build` passes, `npm audit` finds 0. No private site in the added lines.
+  - **Not checked:** the real history and model file, the real signing key, Keychain and `launchctl`, whether macOS asks before the folder is read, real clicks, and the Chrome link in this build (my folder's path was too long for its socket).
+  - **A mistake of mine:** a stand-in named `python` made macOS open its question about "Command Line Developer Tools". I closed it within about a minute; nothing was installed.
+- **Jan 2, 2027 · lead:** #65 to #67 passed. The app in `release/` is built from this commit and has every step. What is left is the user's: steps A to G and hand checks 2 to 21 under "Needs the user".

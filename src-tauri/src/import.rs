@@ -261,14 +261,14 @@ fn bring_tasks(tx: &Connection) -> rusqlite::Result<usize> {
     for old in ids("SELECT id FROM old.task ORDER BY id")? {
         let same: Option<i64> = tx
             .prepare_cached(
-                "SELECT l.task_id, 0 FROM main.task_source_link l JOIN old.task_source_link o ON o.source = l.source AND o.source_uid = l.source_uid WHERE o.task_id = ?1
+                "SELECT l.task_id FROM main.task_source_link l JOIN old.task_source_link o ON o.source = l.source AND o.source_uid = l.source_uid WHERE o.task_id = ?1
                  UNION ALL
                  -- typed twice: the same words, course and due time. Without a due time only if both are still to do, or
-                 -- last month's \"Laundry\" would tick off today's. One that was deleted here comes last (remove_task in tasks.rs)
-                 SELECT t.id, t.hidden_at IS NOT NULL FROM main.task t JOIN old.task o ON o.id = ?1 AND lower(t.title) = lower(o.title) AND t.course IS o.course AND t.due_at IS o.due_at AND t.due_date IS o.due_date
+                 -- last month's \"Laundry\" would tick off today's
+                 SELECT t.id FROM main.task t JOIN old.task o ON o.id = ?1 AND lower(t.title) = lower(o.title) AND t.course IS o.course AND t.due_at IS o.due_at AND t.due_date IS o.due_date
                  WHERE t.id <= ?2 AND t.id NOT IN (SELECT value FROM json_each(?3)) AND (coalesce(o.due_at, o.due_date) IS NOT NULL OR t.status = 'todo' AND o.status = 'todo')
                    AND NOT EXISTS (SELECT 1 FROM main.task_source_link WHERE task_id = t.id) AND NOT EXISTS (SELECT 1 FROM old.task_source_link WHERE task_id = o.id)
-                 ORDER BY 2 LIMIT 1",
+                 ORDER BY 1 LIMIT 1",
             )?
             .query_row((old, last, json!(taken).to_string()), |r| r.get(0))
             .optional()?;
@@ -310,10 +310,6 @@ fn bring_tasks(tx: &Connection) -> rusqlite::Result<usize> {
          WHERE task_id IS NULL OR task_id NOT IN (SELECT id FROM old.task)",
         [],
     )?;
-    // typed tasks that were deleted here stayed until now, so that they do not come back
-    for deleted in ids("SELECT id FROM main.task WHERE hidden_at IS NOT NULL AND id NOT IN (SELECT task_id FROM main.task_source_link)")? {
-        crate::tasks::delete_row(tx, deleted)?;
-    }
     Ok(new)
 }
 
@@ -355,6 +351,8 @@ struct Joined {
 
 /// Everything, inside the caller's transaction.
 fn join(tx: &Connection, model: Option<&Model>) -> rusqlite::Result<Joined> {
+    // one left on in Pet Agent on an earlier day would count until now, and keep Study Pet's since then out
+    crate::modes::expire(tx)?;
     let texts = |sql: &str, with: &str| -> rusqlite::Result<BTreeSet<String>> { tx.prepare(sql)?.query_map([with], |r| r.get(0))?.collect() };
     let text = |keys: &BTreeSet<String>| json!(keys).to_string();
     let in_list = "IN (SELECT value FROM json_each(?1))";
@@ -903,7 +901,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_tasks_deleted_here_stay_deleted_and_nothing_else_is_lost() {
+    fn typed_tasks_deleted_here_come_back_from_study_pet_and_nothing_is_lost() {
         let homes = homes("deleted");
         let old = homes.old();
         old.execute_batch(
@@ -916,22 +914,42 @@ mod tests {
         {
             let live = lock(&homes.live);
             live.execute_batch("INSERT INTO task (title, due_date) VALUES ('essay', '2030-01-10'); INSERT INTO task (title) VALUES ('Laundry'), ('Laundry'), ('Mine')").unwrap();
+            live.execute("INSERT INTO card (key, kind, about, show_at) VALUES ('due:4:2026-12-31', 'due', '4', '2026-12-31T20:00:00Z')", []).unwrap();
             for id in [1, 2, 4] {
                 crate::tasks::remove_task(&live, id).unwrap();
             }
+            // really deleted, and its number goes to a task of Study Pet's without its card
+            assert_eq!(list(&live, "SELECT id || title FROM task"), ["3Laundry"]);
         }
         homes.bring().unwrap();
         let live = lock(&homes.live);
         // the Laundry that is still to do is the one that is joined
-        assert_eq!(list(&live, "SELECT title FROM task ORDER BY id"), ["Laundry", "Call home", "Old lab", "Old quiz"]);
-        assert_eq!(list(&live, "SELECT (unixepoch(ended_at) - unixepoch(started_at)) || coalesce(task_id, '') FROM session"), ["1500", "1500"]);
+        assert_eq!(list(&live, "SELECT title FROM task ORDER BY id"), ["Laundry", "Essay", "Call home", "Old lab", "Old quiz"]);
+        assert_eq!(list(&live, "SELECT id || title FROM task WHERE id = 4"), ["4Essay"]);
+        assert_eq!(list(&live, "SELECT key FROM card WHERE about IS NULL AND key LIKE 'old:%' AND closed_at IS NOT NULL").len(), 1);
+        assert!(setting(&live, DONE).unwrap().unwrap().contains("\"tasks\":4"));
+        assert_eq!(list(&live, "SELECT (unixepoch(ended_at) - unixepoch(started_at)) || coalesce(task_id, '') FROM session"), ["15004", "1500"]);
         // overdue before the import: in Tasks, and no card asks about it
         let lab = crate::tasks::tasks(&live).unwrap().into_iter().find(|t| t.title == "Old lab").unwrap();
         assert!(lab.ask_submitted && lab.asked_since_due);
         assert!(crate::rules::cards::reasons(&[lab], chrono::Local::now().naive_local(), None).iter().all(|r| r.kind != crate::rules::cards::Kind::Submitted));
-        // and from now on a typed task is really deleted
-        crate::tasks::remove_task(&live, 3).unwrap();
-        assert_eq!(list(&live, "SELECT title FROM task WHERE title = 'Laundry'"), Vec::<String>::new());
+        // the user can delete it again
+        crate::tasks::remove_task(&live, 4).unwrap();
+        assert_eq!(list(&live, "SELECT title FROM task WHERE title = 'Essay'"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_declaration_left_on_in_pet_agent_ends_at_its_midnight() {
+        let homes = homes("left-on");
+        let old = homes.old();
+        app(&old, T, T + 600, "Preview", None);
+        declare(&old, T, Some(T + 600), "study");
+        drop(old);
+        declare(&lock(&homes.live), T - 5 * 86400, None, "relax");
+        homes.bring().unwrap();
+        let live = lock(&homes.live);
+        assert_eq!(list(&live, "SELECT mode || ' ' || date(ended_at, 'localtime') FROM mode_declaration ORDER BY started_at"), [format!("relax {}", day(T - 4 * 86400)), format!("study {}", day(T + 600))]);
+        assert_eq!(totals(&live, &day(T))["study"], 600);
     }
 
     #[test]
