@@ -15,5 +15,7 @@ export type Card = {
   guess: string | null; // on a label for one page: the answer to outline
 };
 
-/** Rust stores the answer and does what the button says; only a card that still waits is answered. */
-export const answerCard = (card: Card, answer: string) => invoke("answer_card", { id: card.id, answer });
+/** Rust stores the answer and does what the button says; only a card that still waits is answered, and one about a page
+ *  only if it is still about the page with this title. */
+export const answerCard = (card: Card, answer: string) =>
+  invoke("answer_card", { id: card.id, title: card.title, answer });

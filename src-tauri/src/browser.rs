@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::classifier::Model;
 use crate::db::{lock, setting, Db};
-use crate::modes::{fixed_title, guess_page};
+use crate::modes::{fixed_title, guess_page, uncounted};
 use crate::wake::{just_slept, slept_at};
 
 // ---- Pages from the Chrome extension (C-1): address, title and time, for pages the user allowed ----
@@ -171,7 +171,8 @@ fn clean(url: &str) -> Option<(String, String)> {
 
 /// Adds one sample at `now` (epoch seconds): the open span grows, or a new one starts where it ended. The classifier
 /// is asked when a page is new or its title has changed, and its guess is saved with the page. A span keeps only its
-/// last title, but one the user has labeled keeps its own, and its time: the next title starts a new span.
+/// last title, but one the user has labeled, or is being asked about, keeps its own, and its time: the next title
+/// starts a new span.
 /// False when the address is not a web page.
 pub(crate) fn record_page(conn: &Connection, model: Option<&Model>, url: &str, title: &str, now: i64) -> rusqlite::Result<bool> {
     let Some((domain, url)) = clean(url) else { return Ok(false) };
@@ -192,7 +193,12 @@ pub(crate) fn record_page(conn: &Connection, model: Option<&Model>, url: &str, t
         .optional()?;
     let last = last.filter(|(.., ended)| now - ended <= GAP_SECS);
     if let Some((id, last_url, last_title, started, _)) = &last {
-        if *last_url == url && (last_title == kept || fixed.is_none() && fixed_title(conn, &domain, last_title)?.is_none()) {
+        let renamed = || -> rusqlite::Result<bool> {
+            Ok(fixed.is_none()
+                && fixed_title(conn, &domain, last_title)?.is_none()
+                && (uncounted(last_title) == uncounted(&title) || !crate::cards::asks_about(conn, *id)?))
+        };
+        if *last_url == url && (last_title == kept || renamed()?) {
             conn.execute("UPDATE activity_span SET ended_at = strftime('%Y-%m-%dT%H:%M:%SZ', ?1, 'unixepoch') WHERE id = ?2", (now, id))?;
             if last_title != kept {
                 let (guess, sure, least) = guess_page(conn, model, &domain, &title, *started)?;

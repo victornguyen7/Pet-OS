@@ -269,7 +269,7 @@ async function loadCards() {
       return li;
     }),
   );
-  if (JSON.stringify(pages) !== before) await loadAsks();
+  if (JSON.stringify(pages) !== before) await Promise.all([loadAsks(), loadPages()]); // a page whose test waits is not in Day's list
 }
 
 // "Start" on a card, for a task without a page: shows it in the list
@@ -556,8 +556,7 @@ async function loadPages() {
       for (const mode of MODES.slice(0, 4)) {
         const b = keyed(`${p.id}:${mode}`, capital(mode), () =>
           run(async () => {
-            await invoke("fix_page", { span: p.id, mode });
-            await loadPages();
+            await invoke("fix_page", { span: p.id, title: p.title, site: p.site, mode }).finally(loadPages); // refused: as it is now
             await reload(); // the rest of the day follows
           }),
         );
@@ -602,7 +601,13 @@ async function loadAsks() {
       const li = el("li");
       const buttons = el("span", "", "row");
       for (const { answer, text } of c.buttons) {
-        const b = keyed(`${c.id}:${answer}`, text, () => run(() => answerCard(c, answer).finally(reload)), answer === c.guess ? "guess" : "");
+        const b = keyed(`${c.id}:${answer}`, text, () =>
+          run(async () => {
+            await answerCard(c, answer).finally(loadCards);
+            await reload(); // not after a refusal: it would take the words about it away
+          }),
+          answer === c.guess ? "guess" : "",
+        );
         b.setAttribute("aria-label", `${text}: ${c.title}`);
         buttons.append(b);
       }

@@ -11,6 +11,8 @@ use super::labels::Mode;
 const NOTE_SECS: i64 = 5;
 /// "Take a break?" goes by itself: left up, it would be there for as long as the user kept working.
 const BREAK_SECS: i64 = 60;
+/// Ladder step 2: after this much drift the small card opens.
+const CARD_AFTER: i64 = 120;
 /// Ladder step 3: after this much drift the pet is in the middle, for a minute.
 const MIDDLE_AFTER: i64 = 300;
 const MIDDLE_SECS: i64 = 60;
@@ -70,12 +72,12 @@ impl Pet {
         if drift.returned {
             self.welcome_until = now + NOTE_SECS; // coming back is always rewarded
         }
-        if drift.step == 0 {
-            self.hushed = 0;
+        if drift.seconds == 0 {
+            self.hushed = 0; // not while the ladder only stands still
         }
         // ladder step 2, when "Back to ..." did not help, and once more when the pet is back from the middle
         let passed = |secs: i64| before.seconds < secs && drift.seconds >= secs;
-        if (before.step < 2 && drift.step >= 2) || passed(self.hushed) || passed(self.middle().end) {
+        if passed(CARD_AFTER) || passed(self.hushed) || passed(self.middle().end) {
             self.drift_until = now + OPEN_SECS;
         }
         self.front = Some((now, watch, sound));
@@ -358,6 +360,28 @@ mod tests {
         run(&mut pet, &mut keeper, "leetcode.com", 680..=680);
         assert_eq!(title(&run(&mut pet, &mut keeper, "www.reddit.com", 685..=805)), "2 minutes on Reddit");
         assert!(run(&mut pet, &mut keeper, "www.reddit.com", 810..=985).middle);
+    }
+
+    #[test]
+    fn a_page_that_may_be_relax_is_quiet_and_the_ladder_goes_on_after_it() {
+        use crate::rules::labels::Guess;
+        for (told, from) in [(false, 125), (true, 125), (false, 310)] {
+            let (mut pet, mut keeper) = working();
+            pet.next = crate::rules::cards::tests::next();
+            assert_eq!(run(&mut pet, &mut keeper, "www.reddit.com", 305..=305 + from).pose, Pose::Nudging);
+            assert!(!told || pet.answer_drift(305 + from, false, "back:1", MIDNIGHT));
+            let maybe = Thing { guess: Some(Guess::MaybeRelax), ..page("docs.google.com") };
+            for now in (310 + from..=365 + from).step_by(5) {
+                pet.sampled(now, keeper.watch(now, &maybe, None, None, &Rules::new(), 50, false), false);
+                let look = pet.look(now, false, "gentle");
+                assert_eq!(look, Look { pose: Pose::Watching, ..Default::default() }, "{now}"); // nobody is welcomed back
+            }
+            // a minute later than without it, and no card twice: "Back to ..." holds too
+            let mut at = |drift: i64| run(&mut pet, &mut keeper, "www.reddit.com", drift + 365..=drift + 365);
+            let looks: std::collections::BTreeMap<i64, Look> = (from + 5..=365).step_by(5).map(|s| (s, at(s))).collect();
+            let opened: Vec<i64> = looks.iter().filter(|(s, l)| l.card.is_some() && looks.get(&(*s - 5)).is_none_or(|l| l.card.is_none())).map(|(s, _)| *s).collect();
+            assert_eq!(opened, match (told, from) { (true, _) => vec![245, 300], (_, 125) => vec![300], _ => vec![315] });
+        }
     }
 
     #[test]

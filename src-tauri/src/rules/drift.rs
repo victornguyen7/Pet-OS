@@ -4,7 +4,7 @@
 //! Step 1 after 30 s (a glance), step 2 after 2 min (a speech bubble), step 3 after 5 min (the pet sits
 //! in the way), step 4 after 10 min (the app blocks the site for 5 minutes, if the user opted in).
 
-use super::labels::{classify, Mode, Rules, Source, Thing, GAP_SECS};
+use super::labels::{classify, Guess, Mode, Rules, Source, Thing, GAP_SECS};
 
 const STEPS: [(i64, u8); 4] = [(30, 1), (120, 2), (300, 3), (600, 4)]; // seconds of drift -> step
 const MUSIC_GRACE: i64 = 60; // a music app or tab may be in front this long, to skip a song, before it is drift
@@ -25,6 +25,11 @@ fn is_drift(front: &Thing, url: Option<&str>, rules: &Rules) -> bool {
     mode == Some(Mode::Relax) || source == Some(Source::Tempting) || feed(url)
 }
 
+/// A page the classifier takes for Relax without being very sure, and nothing else knows: it is time off, but no drift.
+fn may_be_relax(front: &Thing, rules: &Rules) -> bool {
+    front.guess == Some(Guess::MaybeRelax) && classify(front, None, rules, false).1.is_none()
+}
+
 /// A music app or site in front: fine for a minute, drift after that.
 fn is_music(front: &Thing, rules: &Rules) -> bool {
     classify(front, None, rules, false).1 == Some(Source::Music)
@@ -32,7 +37,7 @@ fn is_music(front: &Thing, rules: &Rules) -> bool {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct DriftState {
-    pub(crate) step: u8,             // 0 to 4
+    pub(crate) step: u8,             // 0 to 4; 0 also while the ladder stands still
     pub(crate) seconds: i64,         // drift so far
     pub(crate) what: Option<String>, // its name
     pub(crate) returned: bool,       // true on the one update that ends drift the pet had spoken up about
@@ -40,7 +45,8 @@ pub(crate) struct DriftState {
 
 #[derive(Default)]
 struct Drift {
-    since: Option<i64>,       // when this stretch of drift began
+    since: Option<i64>,       // when this stretch of drift began, later by the time the ladder stood still
+    relaxing: Option<i64>,    // when Relax "in a row" began: drift, and pages that may be Relax
     music_since: Option<i64>, // when a music app or tab came to the front
     last: Option<i64>,        // when update was last called
     step: u8,
@@ -48,20 +54,27 @@ struct Drift {
 
 impl Drift {
     /// Called with every sample of the front app. `music` is not drift until it has been in front for
-    /// MUSIC_GRACE; the ladder starts there.
+    /// MUSIC_GRACE; the ladder starts there. `maybe`: a page that may be Relax. The ladder stands still on it, without a
+    /// step, and goes on where it was when the drift does.
     // shortcut: one sample that is not drift ends the stretch, so a 5-second look at the notes starts
     // the ladder again from nothing. Let a short return keep the count if that gets gamed.
-    fn update(&mut self, now: i64, drifting: bool, what: &str, music: bool) -> DriftState {
-        if !self.last.is_some_and(|last| (0..=GAP_SECS).contains(&(now - last))) {
+    fn update(&mut self, now: i64, drifting: bool, what: &str, music: bool, maybe: bool) -> DriftState {
+        let gap = self.last.map_or(-1, |last| now - last);
+        if !(0..=GAP_SECS).contains(&gap) {
             *self = Drift::default(); // a break, a closed lid or a clock set back: nothing carries across it
         }
         self.last = Some(now);
         self.music_since = music.then(|| self.music_since.unwrap_or(now));
         let drifting = drifting || self.music_since.is_some_and(|since| now - since >= MUSIC_GRACE);
-        if !drifting {
+        if !drifting && !maybe {
             let returned = self.step >= 2;
-            (self.since, self.step) = (None, 0);
+            (self.since, self.relaxing, self.step) = (None, None, 0);
             return DriftState { returned, ..Default::default() };
+        }
+        self.relaxing.get_or_insert(now);
+        if !drifting {
+            self.since = self.since.map(|since| since + gap);
+            return DriftState { seconds: self.since.map_or(0, |since| now - since), ..Default::default() };
         }
         let seconds = now - *self.since.get_or_insert(now);
         self.step = STEPS.iter().rev().find(|(after, _)| seconds >= *after).map_or(0, |(_, step)| *step);
@@ -93,7 +106,8 @@ impl Watch {
 /// Turns the focus keeper on and off by itself, and runs the ladder (Drift) while it is on.
 ///
 /// On after ON_AFTER of Study or Work. Off after a break: OFF_AFTER of Relax in a row, AWAY_SECS
-/// with no sample, or the user saying they are relaxing. A break is suggested once per run.
+/// with no sample, or the user saying they are relaxing. A page that may be Relax counts toward that row.
+/// A break is suggested once per run.
 /// Life neither adds to a run nor ends it: the run waits. Like anything that is not drift, it ends Relax "in a row".
 #[derive(Default)]
 pub(crate) struct Keeper {
@@ -108,6 +122,7 @@ pub(crate) struct Keeper {
 struct Sample<'a> {
     mode: Option<Mode>,
     drifting: bool,
+    maybe: bool, // it may be Relax
     what: &'a str,
     music: bool,
     relax_declared: bool,
@@ -140,8 +155,8 @@ impl Keeper {
             self.on_since = Some(now);
         }
         let on = self.on_since.is_some();
-        let mut drift = self.drift.update(now, on && s.drifting, s.what, on && s.music);
-        if drift.seconds >= OFF_AFTER {
+        let mut drift = self.drift.update(now, on && s.drifting, s.what, on && s.music, on && s.maybe);
+        if self.drift.relaxing.is_some_and(|since| now - since >= OFF_AFTER) {
             self.off();
             drift = DriftState::default();
         }
@@ -168,6 +183,7 @@ impl Keeper {
         let sample = Sample {
             mode: classify(front, declared, rules, false).0,
             drifting: !errand && is_drift(front, url, rules),
+            maybe: !errand && may_be_relax(front, rules),
             what: front.name(),
             music: !errand && is_music(front, rules),
             relax_declared: declared == Some(Mode::Relax),
@@ -211,7 +227,6 @@ mod tests {
 
     #[test]
     fn what_is_known_about_a_page_decides_on_reddit_too() {
-        use super::super::labels::Guess;
         let none = Rules::new();
         let with = |site: &str, fix, guess| is_drift(&Thing { fix, guess, ..page(site) }, Some("https://www.reddit.com/r/all"), &none);
         assert!(!with("www.reddit.com", Some(Mode::Study), None) && !with("www.reddit.com", None, Some(Guess::Is(Mode::Work))));
@@ -237,31 +252,31 @@ mod tests {
     #[test]
     fn ladder() {
         let mut drift = Drift::default();
-        let steps: Vec<u8> = (1000..1320).step_by(5).map(|t| drift.update(t, true, "reddit.com", false).step).collect();
+        let steps: Vec<u8> = (1000..1320).step_by(5).map(|t| drift.update(t, true, "reddit.com", false, false).step).collect();
         // 30 s of grace, then a glance, a bubble at 2 min, sitting in the way at 5
         assert_eq!([steps[5], steps[6], steps[23], steps[24], steps[59], steps[60]], [0, 1, 1, 2, 2, 3]);
-        assert_eq!(drift.update(1320, true, "netflix.com", false), state(3, 320, Some("netflix.com"), false));
+        assert_eq!(drift.update(1320, true, "netflix.com", false, false), state(3, 320, Some("netflix.com"), false));
         // step 4 at 10 min, for the opt-in block
-        let later: Vec<u8> = (1325..1605).step_by(5).map(|t| drift.update(t, true, "netflix.com", false).step).collect();
+        let later: Vec<u8> = (1325..1605).step_by(5).map(|t| drift.update(t, true, "netflix.com", false, false).step).collect();
         assert_eq!(later[later.len() - 2..], [3, 4]);
         // coming back is noticed once, and the next drift starts from nothing
-        assert_eq!(drift.update(1605, false, "x", false), state(0, 0, None, true));
-        assert!(!drift.update(1610, false, "x", false).returned);
-        assert_eq!(drift.update(1615, true, "reddit.com", false).step, 0);
+        assert_eq!(drift.update(1605, false, "x", false, false), state(0, 0, None, true));
+        assert!(!drift.update(1610, false, "x", false, false).returned);
+        assert_eq!(drift.update(1615, true, "reddit.com", false, false).step, 0);
     }
 
     #[test]
     fn a_glance_is_not_celebrated_and_a_gap_resets() {
         let mut drift = Drift::default();
-        let mut run = |from: i64, to: i64| (from..to).step_by(5).map(|t| drift.update(t, true, "x", false)).last().unwrap();
+        let mut run = |from: i64, to: i64| (from..to).step_by(5).map(|t| drift.update(t, true, "x", false, false)).last().unwrap();
         assert_eq!(run(0, 45).step, 1);
-        assert!(!drift.update(45, false, "x", false).returned);
+        assert!(!drift.update(45, false, "x", false, false).returned);
         // 3 min of drift, then a break: nothing is left of it afterwards
-        let mut run = |from: i64, to: i64| (from..to).step_by(5).map(|t| drift.update(t, true, "x", false)).last().unwrap();
+        let mut run = |from: i64, to: i64| (from..to).step_by(5).map(|t| drift.update(t, true, "x", false, false)).last().unwrap();
         run(100, 285);
         assert_eq!(run(900, 905), state(0, 0, Some("x"), false));
         run(905, 1085);
-        assert!(!drift.update(2000, false, "x", false).returned);
+        assert!(!drift.update(2000, false, "x", false, false).returned);
     }
 
     #[test]
@@ -274,16 +289,16 @@ mod tests {
         let mut drift = Drift::default();
         // skipping a song: 55 s in front, then back, is nothing at all
         for t in (0..60).step_by(5) {
-            assert_eq!(drift.update(t, false, "Spotify", true).step, 0);
+            assert_eq!(drift.update(t, false, "Spotify", true, false).step, 0);
         }
-        assert_eq!(drift.update(60, false, "x", false), DriftState::default());
+        assert_eq!(drift.update(60, false, "x", false, false), DriftState::default());
         // left in front: drift starts at 60 s, and the ladder's own steps count from there
-        let steps: BTreeMap<i64, DriftState> = (0..185).step_by(5).map(|t| (t, drift.update(100 + t, false, "Spotify", true))).collect();
+        let steps: BTreeMap<i64, DriftState> = (0..185).step_by(5).map(|t| (t, drift.update(100 + t, false, "Spotify", true, false))).collect();
         assert_eq!([55, 60, 85, 90, 175, 180].map(|t| steps[&t].step), [0, 0, 0, 1, 1, 2]);
         assert_eq!((steps[&55].what.as_deref(), steps[&60].what.as_deref(), steps[&90].seconds), (None, Some("Spotify"), 30));
     }
 
-    const STUDY: Sample = Sample { mode: Some(Mode::Study), drifting: false, what: "x", music: false, relax_declared: false, break_after_min: 50 };
+    const STUDY: Sample = Sample { mode: Some(Mode::Study), drifting: false, maybe: false, what: "x", music: false, relax_declared: false, break_after_min: 50 };
     const RELAX: Sample = Sample { mode: Some(Mode::Relax), drifting: true, ..STUDY };
 
     /// One sample every 5 s from `start` for `secs` seconds. -> { time: state }
@@ -338,6 +353,56 @@ mod tests {
         assert_eq!(states[&1205], Watch { drift: DriftState::default(), on: false, mode: Some(Mode::Relax), take_break: false });
         let states = samples(&mut keeper, 1210, 295, &STUDY);
         assert_eq!((states[&1500].on, states[&1505].on), (false, true));
+    }
+
+    const MAYBE: Sample = Sample { mode: None, maybe: true, ..STUDY };
+
+    #[test]
+    fn a_page_that_may_be_relax_holds_the_ladder_and_counts_as_time_off() {
+        // alone: no step, no words, and off after the same 15 minutes
+        let mut keeper = on_keeper();
+        let states = samples(&mut keeper, 305, 900, &MAYBE);
+        assert!(states.values().all(|s| s.drift == DriftState::default()));
+        assert_eq!((states[&1200].on, states[&1205].on), (true, false));
+        // in the middle of a drift: the ladder stands still, goes on where it was, and the row is not broken
+        let mut keeper = on_keeper();
+        assert_eq!(samples(&mut keeper, 305, 200, &RELAX)[&505].drift, state(2, 200, Some("x"), false));
+        assert!(samples(&mut keeper, 510, 55, &MAYBE).values().all(|s| s.drift == state(0, 200, None, false)));
+        let states = samples(&mut keeper, 570, 635, &RELAX);
+        assert_eq!((states[&570].drift.clone(), states[&670].step(), states[&1200].on, states[&1205].on), (state(2, 205, Some("x"), false), 3, true, false));
+        // back in Study after one is a return, if there was something to return from
+        for (drift, returned) in [(200, true), (60, false)] {
+            let mut keeper = on_keeper();
+            samples(&mut keeper, 305, drift, &RELAX);
+            samples(&mut keeper, 310 + drift, 60, &MAYBE);
+            assert_eq!(keeper.update(375 + drift, STUDY).drift, state(0, 0, None, returned));
+        }
+        // it starts no ladder, and an unknown page ends the row as before
+        let mut keeper = on_keeper();
+        samples(&mut keeper, 305, 595, &MAYBE);
+        assert_eq!(samples(&mut keeper, 905, 30, &RELAX)[&905].drift, state(0, 0, Some("x"), false));
+        keeper.update(940, Sample { mode: None, ..STUDY });
+        assert!(samples(&mut keeper, 945, 895, &MAYBE)[&1840].on);
+    }
+
+    #[test]
+    fn what_is_known_beats_a_page_that_may_be_relax() {
+        let maybe = |site: &str, fix, rules: &Rules| {
+            let front = Thing { fix, guess: Some(Guess::MaybeRelax), ..page(site) };
+            (is_drift(&front, None, rules), may_be_relax(&front, rules))
+        };
+        let none = Rules::new();
+        assert_eq!(maybe("docs.google.com", None, &none), (false, true));
+        assert_eq!(maybe("forum.example.com", None, &none), (false, true));
+        assert_eq!(maybe("www.reddit.com", None, &none), (true, false)); // drift by its own rule
+        assert_eq!(maybe("docs.google.com", Some(Mode::Study), &none), (false, false));
+        assert_eq!(maybe("docs.google.com", Some(Mode::Relax), &none), (true, false));
+        assert_eq!(maybe("forum.example.com", None, &Rules::from([("forum.example.com".into(), Mode::Life)])), (false, false));
+        // on an errand nothing counts, so the row starts again after it
+        let front = Thing { guess: Some(Guess::MaybeRelax), ..page("docs.google.com") };
+        let mut keeper = on_keeper();
+        let on = (305..=1500).step_by(5).map(|t| keeper.watch(t, &front, None, (t == 900).then_some(Mode::Life), &none, 0, false).on).last();
+        assert_eq!(on, Some(true));
     }
 
     #[test]

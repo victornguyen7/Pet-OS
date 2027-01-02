@@ -148,10 +148,10 @@ The classifier is a finished file and does not change while the app runs. The ap
 
 | ID | Requirement | Status |
 | --- | --- | --- |
-| L-1 | **One-click fix.** The Day view and the page-label card let the user pick Study, Work, Relax or Life. The current stretch changes at once, without the 3-minute wait. The same page (same site and title, whatever counter such as "(3)" stands in front) gets that mode from then on; the newest fix wins. If the title changes to another one, the time before the change keeps the fix, and the new title is a new page. | New |
+| L-1 | **One-click fix.** The Day view and the page-label card let the user pick Study, Work, Relax or Life. The current stretch changes at once, without the 3-minute wait. The same page (same site and title, whatever counter such as "(3)" stands in front) gets that mode from then on; the newest fix wins. If the title changes to another one, the time before the change keeps the fix, and the new title is a new page. A click counts only for the page that was shown: if its title has changed since, nothing is saved, and the window shows the new one and says so. | New |
 | L-2 | **Fixes are kept as labels.** Each fix on an allowed page is stored with what the classifier reads: the site, the title and the titles from the 10 minutes before. Nothing Private is stored. Settings lists the fixes under "What the pet has learned", and each can be deleted. | New |
 | L-3 | **Only the user's word counts.** The classifier's own guesses are never used as labels, and a guess left unfixed is not taken as right. | New |
-| L-4 | **Weekly retraining.** Uses the hand labels plus the fixes, with newer labels counting more. Some of the user's answers are kept out of training as a test. The new file replaces the old one only if it does at least as well on that test, and the old one is kept as a backup. It is run by hand at first, on the user's computer. | New |
+| L-4 | **Weekly retraining.** Uses the hand labels plus the fixes, with newer labels counting more. Some of the user's answers are kept out of training as a test. A page whose test question waits is not under "Pages today", where its guess would show. Accepted: a few test answers still come after the guess was seen, because the page was labeled before and then forgotten, was labeled under another counter, or had a card with the guess the day before. The new file replaces the old one only if it does at least as well on that test, and the old one is kept as a backup. It is run by hand at first, on the user's computer. | New |
 
 ### What the pet notes
 
@@ -165,8 +165,8 @@ The classifier is a finished file and does not change while the app runs. The ap
 ### Focus keeper
 
 - **On** by itself after 5 minutes of Study or Work.
-- **Off** after 15 minutes of Relax in a row, after 5 minutes away, or when the user says they are relaxing.
-- **A guess may nudge only when it is very sure** (decided on Jan 1, 2027). From 60% a guess labels the day (B-2), but a page guessed Relax counts as drift only from 85%. Between the two the keeper treats it as an unknown page: it is neither drift nor a reason to turn the keeper on, and, like anything that is not drift, it ends "Relax in a row", so the 15 minutes start again after it. The day still counts it as Relax. A fix, an answer and the author's own site lists are not guesses and need no 85%. Reddit stays drift by its own rule unless an answer, a fix or a guess of at least 60% says that the page is something else.
+- **Off** after 15 minutes of Relax in a row (a page that may be Relax counts, see below), after 5 minutes away, or when the user says they are relaxing.
+- **A guess may nudge only when it is very sure** (decided on Jan 1, 2027). From 60% a guess labels the day (B-2), but a page guessed Relax counts as drift only from 85%. Between the two it may be Relax, and **the ladder stands still on it:** no nudge, no step and no "Welcome back!". When the drift goes on, so does the ladder, where it was. Its time counts toward the 15 minutes of "Relax in a row" that turn the keeper off, but not toward the steps. It never turns the keeper on, and the day still counts it as Relax. A really unknown page, below 60%, ends the drift and the row, like anything that is not drift. A fix, an answer and the author's own site lists are not guesses and need no 85%. Reddit stays drift by its own rule unless an answer, a fix or a guess of at least 60% says that the page is something else.
 - **Drift** is a Relax app or site, YouTube's home page, feeds or Shorts, Reddit (see "Activity modes"), or a music app past its 60 s.
 
 | Step | After | What the pet does |

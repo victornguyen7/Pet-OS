@@ -28,7 +28,7 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | 3.2 | Tauri update, the notch strip and the drift pet | Done, tested by a second agent, fixes retested by a third; hand checks wait for the user |
 | 3.3 | The cards | Done, tested by a second agent, fixes retested by a third; hand checks wait for the user |
 | 3.4 | The black app window; issues 41 to 44 | Done, tested by a second agent; hand checks wait for the user |
-| 3b | Classifier and fixes; issues 45 to 52 | Done, tested by a second agent, fixes retested by a third; issues 53 to 55 in progress, then a new app for the user |
+| 3b | Classifier and fixes; issues 45 to 52 | Done, tested by a second agent, fixes retested by a third; issues 53 to 56 fixed and tested; hand checks wait for the user |
 | 4 | Move the history, measure a day | Not started |
 | 4b | Retraining from fixes | Waits for a few weeks of fixes |
 | 5 | Agent | Dropped: the user's own classifier is the only model |
@@ -63,7 +63,7 @@ Checks nobody else can do. Everything takes about an hour and three quarters, af
 - Quit Study Pet, and leave it closed until you are done: both apps use `Option+Shift+P` and `Option+Shift+L`, and both would note your day. Nothing here changes Study Pet or its data.
 - **Quit Pet Agent** in the menu of its menu bar icon, if it is there, and wait until the icon is gone. Without this the old program goes on while its file is replaced.
 
-**Install.** The lead first builds the tested app into `release/`, which git ignores. The lines move it out, so they work once for each build: "No such file or directory" means that it is already in Applications. macOS may ask for your password, to use the "Study Pet Local Signing" key.
+**Install.** This brings steps 3 and 3b at once. The lead first builds the tested app into `release/`, which git ignores. The lines move it out, so they work once for each build: "No such file or directory" means that it is already in Applications. macOS may ask for your password, to use the "Study Pet Local Signing" key.
 
 ```bash
 cd ~/PetAgent &&
@@ -110,18 +110,18 @@ Do not open the app inside `release/`: macOS would start it from there from then
 
 **The classifier and fixes (step 3b)**
 
-Put the model beside the daily app's data, then Quit Pet Agent and open it again, because the file is read at the start. Only you can read it. The first line is needed once for each newly trained model.
+Put the model beside the daily app's data, then Quit Pet Agent and open it again, because the file is read at the start. Only you can read it. The first line is needed once for each newly trained model; it was run for the one of December 30, and running it again does no harm.
 
 ```bash
 ~/PetAgent/.venv/bin/python ~/PetAgent/training/export_json.py
 install -m 600 ~/PetAgent/data/model.json ~/Library/"Application Support"/com.hiennguyen.petagent/model.json
 ```
 
-Points 19 to 21 also need the Chrome extension: load `extension/` as described under "Commands", open a page on GitHub or Google Docs, and say yes when it asks about the site.
+Points 19 to 21 also need the Chrome extension: load `extension/` as described under "Commands", if it is not in Chrome yet (it has not changed since step 1), open a page on GitHub or Google Docs, and say yes when it asks about the site.
 
-19. **The model (matters most).** Settings, "What the pet has learned", says "In use: your classifier from December 30, 2026". Open a page on the site you allowed, and wait a minute: in Day, under "Pages today", it has a mode with "a guess", or "Unknown".
-20. **One click (matters most).** Pick another mode for the newest page: the button lights up, and the timeline and the total follow at once, without 3 minutes. Quit and open the app: it is still so. "Forget" the page in Settings: the guess is back.
-21. **A question about one page.** With the eyes closed, and after every waiting card is answered, leave a page that says "Unknown" in front for 3 minutes, on a site with all kinds of pages: GitHub, Google Docs, a Google search, ChatGPT or Claude. Within a minute more a card asks "What is this page for?" with one button outlined. On a site the pet does not know, the card asks about the whole site instead. If no page is "Unknown", skip this. From the second day on, one card a day asks about a page of the day before that you have not labeled, without a guess.
+19. **The model (matters most).** Settings, "What the pet has learned", says "In use: your classifier from December 30, 2026". Open a page on the site you allowed, and wait a minute: in Day, under "Pages today", it has a mode with "a guess", or "Unknown". If one says "Relax, a guess" (not on Reddit, which always nudges then), stay on it for 2 minutes with the eyes open: if the classifier is very sure, the same small card as for a Relax site opens, with the name of the site, and if not, nothing comes.
+20. **One click (matters most).** Pick another mode for the newest page: the button lights up, and the timeline and the total follow at once, without 3 minutes. If the app says that the page has changed, it got another title since the list was drawn, and nothing was stored: the list now shows the new one, so click once more, with a single click. Quit and open the app: the label is still there. "Forget" the page in Settings: the guess is back.
+21. **A question about one page.** With the eyes closed, and after every waiting card is answered, leave a page that says "Unknown" in front for 3 minutes, on a site with all kinds of pages: GitHub, Google Docs, a Google search, ChatGPT or Claude. Within a minute more a card asks "What is this page for?" with one button outlined. On a site the pet does not know, the card asks about the whole site instead. If no page is "Unknown", skip this. From the second day on, one card a day asks about a page of the day before that you have not labeled, without a guess. While it waits, that page is not under "Pages today", so that its guess does not show.
 
 **Later, in daily use**
 
@@ -389,3 +389,22 @@ The names must end in `petagent`: `com.hiennguyen.pet` is Study Pet. In Keychain
   - **Hand checks:** right as they are. Nothing in them tries a nudge from a guess. Someone who installs for the first time must open the app once before the `model.json` lines, which their place after point 18 ensures.
   - **Not checked:** real clicks and keys, whether one of our windows had the keyboard while the other app stayed in front, VoiceOver, a real day with the real model, and how often real pages come back the next day.
 - **Jan 1, 2027 · lead:** 3b passed and is committed. #53 to #55 are fixed before the next app goes into `release/`, which still holds step 3 alone.
+- **Jan 1, 2027 · fixer, #53 to #55:** fixed, waiting for a test. No new crate, table or column.
+  - **#53:** a click sends the title that was shown, and in Day the site too, because SQLite gives the number of a deleted stretch again. Another page is refused: the window shows it as it is and says that the page has changed. A counter in front is no other page. The tester's change to `record_page` is in as well: without it, a page with a timer in its title could never be answered from the notch.
+  - **#54, the rule:** on a page guessed Relax from 60 to 85% the ladder stands still, without a step; it goes on where it was when the drift does. "Relax in a row" runs on. So "Back to ..." still holds after such a page, no card opens twice, and the site block at 10 minutes comes once. Back in Study after a drift of 2 minutes or more, the pet says "Welcome back!", also if such a page came in between.
+  - **#55:** as the tester proposed. Day also draws its pages again as soon as a page card comes or goes.
+  - **Known:** a page with a timer in its title can be asked about more than once, within the 3 questions a day. The words about a refused click in Day go with the next update, within a minute, as all errors there do.
+  - **Random runs:** without guesses from 60 to 85%, 3.7 million samples gave the same answers of the keeper and the same look of the pet as the last commit. With them, 916,257 samples on such pages had no step, no card and no "Welcome back!". The mix of 9 minutes at 90% and 1 at 70%: off after 15 minutes. In 150 made-up runs with changing titles, 3,865 labels and 376 answers reached the page that was shown, and 54 late clicks were refused and changed nothing.
+  - **The windows,** in Chrome without a window and with a stand-in for Rust: after a refusal Day, "Pages to label" and the notch show the new title and the words, the focus stays on its button in the app window, and the second click works.
+  - **Checks:** `cargo test`: 175 passed, 0 failed, 3 skipped, and the fetcher's 1; 6 are new, 1 is turned around. The comparison with Python: the same answers, largest gap 0.0000000025. `npm test`: 3 passed. `npm run build` passes.
+  - **Not checked:** the real app, real clicks, VoiceOver, and that the site block comes only once: that line in `monitor.rs` has no test.
+- **Jan 1, 2027 · tester, fixes of #53 to #55:** all three pass and are closed. This can be committed and given to the user. New, all low: #56 (a double-click just after a refused click in Day also labels the next row; one line of CSS, tried, best taken in before the build), #57, #58 and #59. `release/` still holds the older app: build it again first.
+  - **The rule:** a model written from `spec.md` alone against the real keeper: 4.5 million random samples, 821,533 on pages that may be Relax, the same answers. The ladder never went back. Without such pages, 3.75 million samples as in the last commit. An open card that such a page hides is there again for the rest of its 15 seconds if the drift goes on at once: 56 times in those runs; no card opened anew.
+  - **The site block:** the lines of `monitor.rs`, copied by a script into a test, blocked once in each of 712 drifts of 10 minutes; with the last commit's line twice.
+  - **Labels:** 14,283 from Day and 1,503 from cards in random runs, none on a page that was not shown. No refusal lost a card or changed a row.
+  - **An evening and a morning** on a made-up clock with the real rules, cards and database: a wrong guess and its fix, "Back to ...", the middle, the block, a break over a restart and midnight, and the test card. All as in `spec.md`. Seen: after a fix in Day during a nudge the pet says "Welcome back!", though the user never left.
+  - **Release build,** with its own identity, a made-up home folder and model, no Keychain, no shortcuts, and a stand-in for the app in front: a version 4 file became version 7 with every row kept and its copy beside it, the strip and a "Due soon" card opened, commands went through the real page, no error output, the app in front never changed, code 0 after 23 seconds.
+  - **Checks:** `cargo test`: 175 passed, 0 failed, 3 skipped, and the fetcher's 1. Python: the same answers, largest gap 0.0000000025. `npm test`: 3 passed. `npm run build` passes, `npm audit` is clean. Private data: 329 added lines against `data/sites.json`, nothing that was not public already.
+  - **Hand checks:** the install, model and removal lines work in made-up folders, a second install stops before it deletes anything, and the order works over the step 2c app. Added: what "the page has changed" means, and that the extension need not be loaded again.
+  - **Not checked:** real clicks and keys, the real `launchctl` and signing key, VoiceOver, Chrome's own block page, a refused card in the real notch, and a real day with the real model.
+- **Jan 1, 2027 · lead:** #53 to #55 passed; #56 taken in as the tester tried it. The app in `release/` is built from this commit and has steps 3 and 3b. Step 4 is next.

@@ -133,6 +133,11 @@ nav {
   border: 1px solid var(--late);
   border-radius: 1rem;
   color: var(--late);
+  /* over the page, not in it: a message must not move the button that the user clicks again (#56) */
+  position: fixed;
+  inset: auto 0 1rem;
+  z-index: 1;
+  background: #000;
 }
 
 main {

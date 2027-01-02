@@ -29,6 +29,8 @@ pub(crate) enum Mode {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Guess {
     Unsure, // the classifier was asked, and not sure enough
+    #[serde(rename = "maybe")]
+    MaybeRelax, // for the keeper only (page_signals in modes.rs): Relax, sure enough for the day's label, not for a nudge
     #[serde(untagged)]
     Is(Mode),
 }
@@ -128,7 +130,7 @@ fn category(thing: &Thing) -> Option<Category> {
     // the author's model file can make a part of a school's site mixed
     match (thing.guess, listed(thing)) {
         (Some(Guess::Is(mode)), _) => Some(Category::Guessed(mode)),
-        (Some(Guess::Unsure), Some(Category::Is(_))) => Some(Category::Mixed),
+        (Some(Guess::Unsure | Guess::MaybeRelax), Some(Category::Is(_))) => Some(Category::Mixed),
         (_, found) => found,
     }
 }

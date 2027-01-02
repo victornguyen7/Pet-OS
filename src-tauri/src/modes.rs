@@ -225,14 +225,14 @@ fn read<T: serde::de::DeserializeOwned>(word: Option<String>) -> Option<T> {
     serde_json::from_value(json!(word?)).ok()
 }
 
-/// How sure a guess of Relax must be to count as drift; below it the keeper hears "unsure". The day's labels do not use it.
+/// How sure a guess of Relax must be to count as drift; below it the keeper hears "maybe". The day's labels do not use it.
 const VERY_SURE: f64 = 0.85;
 
 /// The fix for the page in front and the guess saved with it, for the keeper. None if that page was not the last one noted.
 pub(crate) fn page_signals(conn: &Connection, url: &str) -> rusqlite::Result<(Option<Mode>, Option<Guess>)> {
     conn.query_row(
-        &format!("SELECT (SELECT mode FROM mode_fix f WHERE f.domain = a.domain AND f.title = a.title),
-                 CASE WHEN guess = 'relax' AND sure < ?2 THEN 'unsure' ELSE {GUESS} END FROM activity_span a WHERE id = (SELECT max(id) FROM activity_span) AND url = ?1"),
+        "SELECT (SELECT mode FROM mode_fix f WHERE f.domain = a.domain AND f.title = a.title),
+                 CASE WHEN sure < least THEN 'unsure' WHEN guess = 'relax' AND sure < ?2 THEN 'maybe' ELSE guess END FROM activity_span a WHERE id = (SELECT max(id) FROM activity_span) AND url = ?1",
         (url, VERY_SURE),
         |r| Ok((read(r.get(0)?), read(r.get(1)?))),
     )
@@ -243,7 +243,7 @@ pub(crate) fn page_signals(conn: &Connection, url: &str) -> rusqlite::Result<(Op
 // ---- Fixes (L-1 to L-3): the user's word about one page. Only that is ever kept as a label, never a guess ----
 
 /// A title without the counter in front of it: "(3) Chat" and "(99+) Chat" are "Chat". Four digits are a year.
-fn uncounted(title: &str) -> &str {
+pub(crate) fn uncounted(title: &str) -> &str {
     let Some((count, rest)) = title.strip_prefix('(').and_then(|t| t.split_once(") ")) else { return title };
     let digits = count.strip_suffix('+').unwrap_or(count);
     if (1..=3).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()) { rest } else { title }
@@ -330,20 +330,22 @@ fn forget_private(conn: &Connection, key: &str) -> rusqlite::Result<()> {
 #[derive(Serialize, Debug, PartialEq)]
 pub(crate) struct Page {
     id: i64, // its latest stretch
-    title: String,
+    pub(crate) title: String,
     site: String,
     mode: Option<Mode>, // of the page itself: not smoothed, and without "Right now I'm ..."
     source: Option<Source>,
     seconds: i64,
 }
 
-fn pages_on_day(conn: &Connection) -> rusqlite::Result<Vec<Page>> {
+/// Without a page whose test card waits: its guess would be in view before the answer (L-4). The card is in Day too.
+pub(crate) fn pages_on_day(conn: &Connection) -> rusqlite::Result<Vec<Page>> {
     let rules: Rules = serde_json::from_value(rule_map(conn)?).unwrap_or_default();
     // with max(id), SQLite takes the other columns from that row
     conn.prepare(&format!(
         "SELECT max(id), title, domain, fix, {GUESS}, sum(unixepoch(ended_at) - unixepoch(started_at)) FROM {PAGES}
-         WHERE {} GROUP BY domain, title ORDER BY 1 DESC",
-        ON_DAY.replace("?1", "NULL")
+         WHERE {} AND (domain, title) NOT IN (SELECT site, name FROM {} WHERE test) GROUP BY domain, title ORDER BY 1 DESC",
+        ON_DAY.replace("?1", "NULL"),
+        crate::cards::ON_PAGES
     ))?
     .query_map([], |r| {
         let domain: String = r.get(2)?;
@@ -360,17 +362,32 @@ pub(crate) fn pages_today(db: State<Db>) -> Result<Vec<Page>, String> {
     pages_on_day(&lock(&db.0)).map_err(|e| e.to_string())
 }
 
-/// L-1: the user picks the mode of a page in Day. `span`: `id` of a `Page`.
-#[tauri::command(async)]
-pub(crate) fn fix_page(db: State<Db>, span: i64, mode: String) -> Result<(), String> {
-    {
-        let conn = lock(&db.0);
-        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-        if !save_fix(&tx, span, &mode, false).map_err(|e| e.to_string())? {
-            return Err("this page is not there any more".into());
-        }
-        tx.commit().map_err(|e| e.to_string())?;
+/// The stretch has another page's title by now, so the click was not about it.
+pub(crate) const CHANGED: &str = "the page has changed";
+
+/// Saves the mode picked for a page in Day, if it is still the page that was shown.
+fn fix_shown(conn: &Connection, span: i64, title: &str, site: &str, mode: &str) -> Result<(), String> {
+    const GONE: &str = "this page is not there any more";
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let (now, domain): (String, String) = tx
+        .query_row("SELECT title, domain FROM activity_span WHERE id = ?1", [span], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or(GONE)?;
+    // the site too: SQLite gives the number of a deleted stretch again
+    if uncounted(&now) != uncounted(title) || site_name(&domain) != site {
+        return Err(CHANGED.into());
     }
+    if !save_fix(&tx, span, mode, false).map_err(|e| e.to_string())? {
+        return Err(GONE.into());
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// L-1: the user picks the mode of a page in Day. `span`, `title` and `site`: of the `Page` that was shown.
+#[tauri::command(async)]
+pub(crate) fn fix_page(db: State<Db>, span: i64, title: String, site: String, mode: String) -> Result<(), String> {
+    fix_shown(&lock(&db.0), span, &title, &site, &mode)?;
     crate::cards::changed();
     Ok(())
 }
@@ -828,7 +845,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_may_be_relax_ends_the_fifteen_minutes() {
+    fn a_page_that_may_be_relax_counts_toward_the_fifteen_minutes() {
         let run = |sure: f64| {
             let (_, guess) = page_signals(&guessed("docs.google.com", "relax", Some(sure)), "u").unwrap();
             let mut keeper = crate::rules::drift::Keeper::default();
@@ -838,7 +855,7 @@ mod tests {
                 keeper.watch(T + at, &front, None, None, &Rules::new(), 0, false).on
             }).last().unwrap()
         };
-        assert_eq!([0.6, 0.849, 0.85].map(run), [true, true, false]);
+        assert_eq!([0.59, 0.6, 0.849, 0.85].map(run), [true, false, false, false]); // below 60% it is an unknown page
     }
 
     #[test]
@@ -877,5 +894,26 @@ mod tests {
         ]);
         save_fix(&conn, 3, "life", false).unwrap();
         assert_eq!((pages_on_day(&conn).unwrap()[1].mode, pages_on_day(&conn).unwrap()[1].source), (Some(Mode::Life), Some(Source::Fixed)));
+    }
+
+    #[test]
+    fn a_label_reaches_only_the_page_that_was_shown() {
+        let conn = made_up();
+        let note = |url: &str, title: &str, at: i64| assert!(record_page(&conn, None, url, title, T + at).unwrap());
+        note("https://github.com/a", "Draft", 0);
+        note("https://github.com/a", "Lecture", 5); // after the list was drawn
+        assert_eq!(fix_shown(&conn, 1, "Draft", "GitHub", "life"), Err(CHANGED.into()));
+        assert!(all_fixes(&conn).unwrap().is_empty());
+        // a counter in front is the same page
+        note("https://github.com/a", "(2) Lecture", 10);
+        assert_eq!(fix_shown(&conn, 1, "(1) Lecture", "GitHub", "study"), Ok(()));
+        assert_eq!(all_fixes(&conn).unwrap()[0]["title"], "(2) Lecture");
+        assert!(fix_shown(&conn, 9, "Lecture", "GitHub", "study").is_err());
+        // a site became Private, and another one's page with the same title got the number
+        note("https://bank.example/", "Home", 100);
+        set_rule(&conn, "bank.example", "Bank", "private").unwrap();
+        note("https://forum.example.com/", "Home", 200);
+        assert_eq!(fix_shown(&conn, 2, "Home", "Bank", "life"), Err(CHANGED.into()));
+        assert_eq!(all_fixes(&conn).unwrap().len(), 1);
     }
 }

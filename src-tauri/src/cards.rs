@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::browser::{audio_on, idle_secs, nobody_there, paused, save_until};
 use crate::db::{lock, setting, Db};
-use crate::modes::{modes_day, save_fix, set_rule, site_name, KEEPER_ON};
+use crate::modes::{modes_day, save_fix, set_rule, site_name, uncounted, CHANGED, KEEPER_ON};
 use crate::notch;
 use crate::rules::cards::{first, later_secs, next_task, one_page_card, opens, page_card, reasons, task_card, Card, Kind, Waiting, ASK_AGAIN_SECS, DRIFT, OPEN_SECS, PAGES};
 use crate::rules::labels::{mixed_site, Mode, ASK_SECS};
@@ -40,8 +40,13 @@ fn page_of(about: &str) -> Option<(i64, bool)> {
 const ROOM: &str = "(SELECT count(*) FROM card WHERE kind = 'page' AND (closed_at IS NULL OR date(opened_at, 'localtime') = ?1)) < ?2";
 
 /// Each waiting card about one page, with that page.
-const ON_PAGES: &str = "(SELECT c.id AS card, c.about LIKE 'test:%' AS test, p.domain AS site, p.title AS name FROM card c JOIN activity_span p ON p.id = CAST(substr(c.about, 6) AS INTEGER)
+pub(crate) const ON_PAGES: &str = "(SELECT c.id AS card, c.about LIKE 'test:%' AS test, p.domain AS site, p.title AS name FROM card c JOIN activity_span p ON p.id = CAST(substr(c.about, 6) AS INTEGER)
      WHERE c.closed_at IS NULL AND (c.about LIKE 'span:%' OR c.about LIKE 'test:%'))";
+
+/// Whether a card about this stretch waits: it must go on being about the page it named.
+pub(crate) fn asks_about(conn: &Connection, span: i64) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM card WHERE closed_at IS NULL AND about IN ('span:' || ?1, 'test:' || ?1))", [span], |r| r.get(0))
+}
 
 /// One random page of yesterday that the classifier was asked about, sure or not: fixes alone only show the mistakes
 /// the user notices (L-4). Of yesterday, because then each page had the same chance; chosen once, and the first to
@@ -207,13 +212,17 @@ fn asked(conn: &Connection, now: i64) -> rusqlite::Result<bool> {
 
 const GONE: &str = "this card is not waiting any more";
 
-/// Stores an answer together with what it changes. An error if the card does not wait, or has no such button (now).
-fn answer(conn: &Connection, id: i64, answer: &str, now: DateTime<Local>) -> Result<(), String> {
+/// Stores an answer together with what it changes. An error if the card does not wait, has no such button (now), or is
+/// about one page and `title`, which the user saw on it, is another page's.
+fn answer(conn: &Connection, id: i64, title: &str, answer: &str, now: DateTime<Local>) -> Result<(), String> {
     let (secs, tasks) = (now.timestamp(), tasks(conn).map_err(|e| e.to_string())?);
     let found = waiting(conn, secs).map_err(|e| e.to_string())?.into_iter().find(|w| w.id == id).ok_or(GONE)?;
     let shown = card(conn, &found, &tasks, now).map_err(|e| e.to_string())?.ok_or(GONE)?;
     if !shown.has(answer) {
         return Err("this card has no such button".into());
+    }
+    if found.about.as_deref().and_then(page_of).is_some() && uncounted(&shown.title) != uncounted(title) {
+        return Err(CHANGED.into());
     }
     let store = || -> rusqlite::Result<()> {
         let tx = conn.unchecked_transaction()?;
@@ -359,9 +368,10 @@ pub(crate) fn cards(app: AppHandle, db: State<Db>) -> Result<Vec<Card>, String> 
     Ok(all)
 }
 
-/// A button. It is stored first, then the card goes, then a page opens if the button is for that.
+/// A button. It is stored first, then the card goes, then a page opens if the button is for that. `title`: the card's, as
+/// it was shown.
 #[tauri::command(async)]
-pub(crate) fn answer_card(app: AppHandle, id: i64, answer: String) -> Result<(), String> {
+pub(crate) fn answer_card(app: AppHandle, id: i64, title: String, answer: String) -> Result<(), String> {
     {
         let _turn = lock(&TURN);
         if id == DRIFT {
@@ -377,8 +387,17 @@ pub(crate) fn answer_card(app: AppHandle, id: i64, answer: String) -> Result<(),
                 }
             }
         } else {
-            self::answer(&lock(&app.state::<Db>().0), id, &answer, Local::now())?;
-            show(&app, |_| None).map_err(|e| e.to_string())?;
+            let stored = self::answer(&lock(&app.state::<Db>().0), id, &title, &answer, Local::now());
+            let shown = show(&app, |_| None); // a refused card too: as it is now
+            if stored.as_ref().is_err_and(|e| e == CHANGED) {
+                notch::tell(&app, |pet, _| {
+                    if let Some((card, _)) = pet.open.as_mut().filter(|(card, _)| card.id == id) {
+                        card.sub = format!("The page has changed. {}", card.sub);
+                    }
+                });
+            }
+            stored?;
+            shown.map_err(|e| e.to_string())?;
         }
     }
     if let Some(task) = answer.strip_prefix("start:").or(answer.strip_prefix("back:")).and_then(|id| id.parse::<i64>().ok()) {
@@ -431,6 +450,12 @@ mod tests {
         update(conn, &tasks, unknown, now).unwrap();
         waiting(conn, now.timestamp()).unwrap()
     }
+    /// A click on a card as it is now.
+    fn press(conn: &Connection, id: i64, button: &str, now: DateTime<Local>) -> Result<(), String> {
+        let found = waiting(conn, now.timestamp()).unwrap().into_iter().find(|w| w.id == id);
+        let title = found.and_then(|w| card(conn, &w, &tasks(conn).unwrap(), now).unwrap()).map_or(String::new(), |card| card.title);
+        answer(conn, id, &title, button, now)
+    }
     fn kinds(waiting: &[Waiting]) -> Vec<Kind> {
         waiting.iter().map(|w| w.kind).collect()
     }
@@ -454,12 +479,12 @@ mod tests {
         assert_eq!(opens(&all, false, false, true, false), None);
         // only a card that waits, and only a button it has
         for (card, button) in [(id + 1, "yes"), (DRIFT, "break"), (id, "study"), (id, ""), (id, "start:1")] {
-            assert!(answer(&conn, card, button, at(11)).is_err(), "{card} {button}");
+            assert!(press(&conn, card, button, at(11)).is_err(), "{card} {button}");
         }
         assert!(tasks(&conn).unwrap().iter().all(|t| !t.done));
         // two quick clicks are one answer, the first
-        assert!(answer(&conn, id, "yes", at(11)).is_ok());
-        assert!(answer(&conn, id, "no", at(11)).is_err() && answer(&conn, id, "yes", at(11)).is_err());
+        assert!(press(&conn, id, "yes", at(11)).is_ok());
+        assert!(press(&conn, id, "no", at(11)).is_err() && press(&conn, id, "yes", at(11)).is_err());
         let row = || conn.query_row("SELECT answer, closed_at IS NOT NULL FROM card", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))).unwrap();
         assert_eq!(row(), ("yes".into(), true));
         assert!(tasks(&conn).unwrap().iter().any(|t| t.id == lab && t.done));
@@ -479,7 +504,7 @@ mod tests {
         set_done(&conn, lab, true).unwrap();
         crate::tasks::remove_task(&conn, essay).unwrap();
         assert_eq!(refresh(&conn, &json!([]), at(10)), []);
-        assert!(answer(&conn, all[0].id, "yes", at(10)).is_err());
+        assert!(press(&conn, all[0].id, "yes", at(10)).is_err());
         set_done(&conn, lab, false).unwrap(); // it was a mistake
         let back = refresh(&conn, &json!([]), at(10));
         assert_eq!((back.len(), back[0].id), (1, all.iter().find(|w| w.about == Some(lab.to_string())).unwrap().id));
@@ -494,7 +519,7 @@ mod tests {
         active(&conn, 9);
         let morning = refresh(&conn, &json!([]), at(9));
         assert_eq!(kinds(&morning), [Kind::Tasks]);
-        answer(&conn, morning[0].id, "evening", at(9)).unwrap();
+        press(&conn, morning[0].id, "evening", at(9)).unwrap();
         for hour in [10, 19] {
             assert_eq!(refresh(&conn, &json!([]), at(hour)), []);
         }
@@ -502,12 +527,12 @@ mod tests {
         assert_eq!(kinds(&evening), [Kind::Tasks]);
         opened(&conn, evening[0].id, at(20).timestamp()).unwrap();
         // later: gone for an hour at most, then it opens by itself again
-        answer(&conn, evening[0].id, "later", at(20)).unwrap();
+        press(&conn, evening[0].id, "later", at(20)).unwrap();
         assert_eq!(refresh(&conn, &json!([]), at(20)), []);
-        assert!(answer(&conn, evening[0].id, "later", at(20)).is_err()); // the second of two quick clicks
+        assert!(press(&conn, evening[0].id, "later", at(20)).is_err()); // the second of two quick clicks
         let again = refresh(&conn, &json!([]), at(21));
         assert_eq!((again[0].id, again[0].opened), (evening[0].id, false));
-        answer(&conn, again[0].id, "start:1", at(21)).unwrap();
+        press(&conn, again[0].id, "start:1", at(21)).unwrap();
         assert_eq!(refresh(&conn, &json!([]), at(22)), []);
     }
 
@@ -538,10 +563,10 @@ mod tests {
         for w in &all {
             opened(&conn, w.id, at(10).timestamp()).unwrap();
         }
-        answer(&conn, all[0].id, "study", at(10)).unwrap();
+        press(&conn, all[0].id, "study", at(10)).unwrap();
         set_rule(&conn, "a.example.com", "A", "private").unwrap();
         assert_eq!(crate::modes::rules(&conn).unwrap().iter().find(|r| r["key"] == "com.apple.preview").unwrap(), &json!({ "key": "com.apple.preview", "name": "Preview", "mode": "study" }));
-        assert!(answer(&conn, all[2].id, "private", at(10)).is_err()); // only in the app
+        assert!(press(&conn, all[2].id, "private", at(10)).is_err()); // only in the app
         // three have opened today, so the fourth has to wait for another day
         assert_eq!(refresh(&conn, &ask(&keys), at(11)), [Waiting { opened: true, ..all[2].clone() }]);
         conn.execute("UPDATE card SET opened_at = '2026-12-01T00:00:00Z'", []).unwrap();
@@ -571,7 +596,7 @@ mod tests {
         opened(&conn, second.id, at(10).timestamp()).unwrap();
         let copy = imported(&conn, "Lab from Canvas", 1);
         merge_tasks(&conn, lab, copy).unwrap();
-        assert!(answer(&conn, second.id, "later", at(10)).is_err());
+        assert!(press(&conn, second.id, "later", at(10)).is_err());
         remove_task(&conn, copy).unwrap(); // only hidden: its number stays taken
         assert!(task(&conn, "Another", 1) > copy);
         conn.execute("INSERT INTO task (id, title, due_date) VALUES (?1, 'Third', '2027-01-04')", [lab]).unwrap();
@@ -630,9 +655,9 @@ mod tests {
         let shown = card(&conn, &all[0], &[], at(10)).unwrap().unwrap();
         assert_eq!((shown.title.as_str(), shown.sub.as_str(), shown.guess), ("Thread", "Reddit. Looks like relax to me.", Some(Mode::Relax)));
         // the answer is a fix for the page, no rule for the site, and it is not asked again
-        assert!(answer(&conn, all[0].id, "private", at(10)).is_err());
-        answer(&conn, all[0].id, "study", at(10)).unwrap();
-        assert!(answer(&conn, all[0].id, "work", at(10)).is_err());
+        assert!(press(&conn, all[0].id, "private", at(10)).is_err());
+        press(&conn, all[0].id, "study", at(10)).unwrap();
+        assert!(press(&conn, all[0].id, "work", at(10)).is_err());
         assert_eq!((fix_of(&conn, "Thread"), crate::modes::rules(&conn).unwrap().len()), (Some(("study".into(), false)), 0));
         assert_eq!(refresh(&conn, &none, at(11)), []);
         // the guess itself is not a fix
@@ -666,7 +691,7 @@ mod tests {
         let all = refresh(&conn, &none, at(10));
         let shown = card(&conn, &all[0], &[], at(10)).unwrap().unwrap();
         assert_eq!((all.len(), shown.title.as_str(), shown.sub.as_str(), shown.guess), (1, "Yesterday", "GitHub, yesterday", None));
-        answer(&conn, all[0].id, "study", at(10)).unwrap();
+        press(&conn, all[0].id, "study", at(10)).unwrap();
         assert_eq!(fix_of(&conn, "Yesterday"), Some(("study".into(), true)));
         // one a day
         page(&conn, 1, 9, 600, "github.com", "Another", Some(("work", 0.9)));
@@ -686,7 +711,7 @@ mod tests {
         assert_eq!(all.iter().map(|w| w.about.clone().unwrap()).collect::<Vec<_>>(), [format!("test:{other}")]);
         // while its card waits: the card goes. A click on it in the same minute is no test either
         save_fix(&conn, other, "study", false).unwrap();
-        answer(&conn, all[0].id, "work", at(10)).unwrap();
+        press(&conn, all[0].id, "work", at(10)).unwrap();
         assert_eq!((refresh(&conn, &json!([]), at(10)), fix_of(&conn, "Other")), (vec![], Some(("work".into(), false))));
         page(&conn, 1, 9, 600, "github.com", "Third", Some(("work", 0.9)));
         assert_eq!(refresh(&conn, &json!([]), at(11)), []); // one a day
@@ -708,7 +733,7 @@ mod tests {
         let all = refresh(&conn, &none, next);
         assert_eq!(about(&all), [format!("test:{first}")]);
         assert_eq!(card(&conn, &all[0], &[], next).unwrap().unwrap().guess, None);
-        answer(&conn, all[0].id, "study", next).unwrap();
+        press(&conn, all[0].id, "study", next).unwrap();
         assert_eq!((refresh(&conn, &none, next), fix_of(&conn, "Repo")), (vec![], Some(("study".into(), true))));
     }
 
@@ -760,7 +785,7 @@ mod tests {
         let (id, now) = (refresh(&conn, &json!([]), at(10)).iter().find(|w| w.kind == Kind::Submitted).unwrap().id, at(10).timestamp());
         assert!(!asked(&conn, now).unwrap());
         opened(&conn, id, now).unwrap();
-        answer(&conn, id, "no", at(10)).unwrap(); // it counts answered too
+        press(&conn, id, "no", at(10)).unwrap(); // it counts answered too
         assert!(asked(&conn, now).unwrap() && asked(&conn, now + 3599).unwrap());
         // over, or the clock was set back
         assert!(!asked(&conn, now + 3600).unwrap() && !asked(&conn, now - 1).unwrap());
@@ -779,7 +804,56 @@ mod tests {
         imported(&conn, "Lab", -1);
         let id = refresh(&conn, &json!([]), at(10))[0].id;
         conn.execute_batch("CREATE TRIGGER full BEFORE UPDATE ON task BEGIN SELECT RAISE(FAIL, 'disk full'); END").unwrap();
-        assert!(answer(&conn, id, "yes", at(10)).is_err());
+        assert!(press(&conn, id, "yes", at(10)).is_err());
         assert_eq!(waiting(&conn, at(10).timestamp()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_page_that_is_asked_about_keeps_its_name() {
+        use crate::browser::record_page;
+        let file = std::env::temp_dir().join(format!("pet-agent-title-test-{}.db", std::process::id()));
+        let path = file.to_str().unwrap();
+        let _ = std::fs::remove_file(&file);
+        let conn = made_up(path);
+        let (model, now) = (crate::classifier::tests::model(), at(10).timestamp());
+        let note = |conn: &Connection, title: &str, back: i64| assert!(record_page(conn, Some(&model), "https://github.com/a", title, now - back).unwrap());
+        (20..=300).rev().step_by(5).for_each(|back| note(&conn, "maybe", back));
+        let all = refresh(&conn, &json!([]), at(10));
+        assert_eq!(all.len(), 1);
+        drop(conn); // a restart, and the page is renamed
+        let conn = made_up(path);
+        note(&conn, "(1) maybe", 15); // a counter starts nothing new
+        note(&conn, "Lecture", 10);
+        note(&conn, "Lecture notes", 5); // and one not asked about is renamed as before
+        let titles: String = conn.query_row("SELECT group_concat(title, '; ') FROM activity_span", [], |r| r.get(0)).unwrap();
+        assert_eq!(titles, "(1) maybe; Lecture notes");
+        assert_eq!(refresh(&conn, &json!([]), at(10)), all);
+        // what was shown decides: another title is refused and the card waits on, a counter is no other title
+        assert_eq!(answer(&conn, all[0].id, "Lecture", "life", at(10)), Err(CHANGED.into()));
+        assert_eq!((refresh(&conn, &json!([]), at(10)).len(), fix_of(&conn, "(1) maybe")), (1, None));
+        assert_eq!(answer(&conn, all[0].id, "maybe", "life", at(10)), Ok(()));
+        assert_eq!((fix_of(&conn, "(1) maybe"), fix_of(&conn, "Lecture notes")), (Some(("life".into(), false)), None));
+        drop(conn);
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn the_guess_about_a_page_is_not_in_day_while_its_test_waits() {
+        let conn = made_up(":memory:");
+        page(&conn, 1, 9, 600, "github.com", "Repo", Some(("work", 0.9)));
+        page(&conn, 0, 0, 60, "github.com", "Repo", Some(("work", 0.9)));
+        page(&conn, 0, 0, 60, "github.com", "Other", Some(("work", 0.9)));
+        let listed = || crate::modes::pages_on_day(&conn).unwrap().into_iter().map(|p| p.title).collect::<Vec<_>>();
+        assert_eq!(listed(), ["Other", "Repo"]);
+        let all = refresh(&conn, &json!([]), at(10));
+        assert!(all.len() == 1 && all[0].about.as_ref().unwrap().starts_with(TEST));
+        assert_eq!(listed(), ["Other"]);
+        press(&conn, all[0].id, "study", at(10)).unwrap();
+        assert_eq!(listed(), ["Other", "Repo"]);
+        // or the card went without an answer
+        conn.execute("UPDATE card SET closed_at = NULL", []).unwrap();
+        assert_eq!(listed(), ["Other"]);
+        conn.execute("UPDATE card SET closed_at = show_at, answer = NULL", []).unwrap();
+        assert_eq!(listed(), ["Other", "Repo"]);
     }
 }

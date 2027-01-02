@@ -252,7 +252,10 @@ pub(crate) fn start(app: AppHandle) {
                 }
                 // the minute loop in lib.rs holds reminders and questions back while the keeper is on
                 crate::modes::KEEPER_ON.store(state.on, std::sync::atomic::Ordering::Relaxed);
-                last_step = state.step();
+                // while the ladder only stands still, the step it will go on with is not a new one
+                if state.step() > 0 || state.drift.seconds == 0 {
+                    last_step = state.step();
+                }
                 // said once per run of study or work
                 if state.take_break {
                     crate::session::play_sound(&app, "Glass");
