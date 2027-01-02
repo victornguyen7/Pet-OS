@@ -79,6 +79,7 @@ src-tauri/src/
   monitor.rs            front app every 5 s, built-in privacy gate
   browser.rs            Chrome link, look-away, idle time
   modes.rs, tasks.rs, feeds.rs, session.rs, db.rs, keychain.rs
+  import.rs             NEW  brings in Study Pet's history, once
   fetcher.rs, ics.rs    the task fetcher
   rules/
     labels.rs  drift.rs  streaks.rs  quick_add.rs
@@ -86,6 +87,7 @@ src-tauri/src/
     cards.rs            NEW  which card, when, and what it says
 extension/              Chrome, with its own ID and host name
 training/               Python, never needed to run the app
+tools/measure_day.py    measures the app over a day (A-12)
 ```
 
 ## Starting and staying on
@@ -157,6 +159,7 @@ Windows call **commands**; the core sends **events**. Study Pet's commands stay,
 | `pages_today`, `fix_page(span, title, site, mode)`, `fixes(forget)` | Learning (L-1, L-2), built in step 3b |
 | `model_status` | One sentence for Settings: whether a model is in use, and if not, why (built in step 3b) |
 | `stay_on(set)` | The off switch (A-5) |
+| `study_pet(bring)` | What was brought in from Study Pet, or nothing; `bring` is the click that does it (built in step 4) |
 
 | Event | Carries | Status |
 | --- | --- | --- |
@@ -238,7 +241,7 @@ stateDiagram-v2
 - **Each card opens by itself once** (`opened_at`, also after a restart); then it sits in the notch. A question ("Did you submit it?", a page label) does not open while another card sits there, and "Did you submit it?" opens at most once an hour, so a pile never opens one after the other. Nothing opens with nobody at the Mac. On a break only "Due soon" opens, as while the keeper is on.
 - **At most 3 page labels a day** is kept when they are made: the ones that wait and the ones that opened today are never more than 3. One without an answer goes after the end of the next day, so old ones never block new ones; it is not made again, but the app window still asks on any day the app or site is used.
 - **Tasks left** is due today first, the most urgent on top, then overdue, the newest first. It shows three and then "+4 more", so old tasks can never hide today's. Tasks that are gone from their source are left out.
-- **A deleted task** gives its number to the next one (SQLite). `delete_row` in `tasks.rs`, the only way a task is deleted, closes its cards and takes their keys away, so the new task starts without any.
+- **A deleted task** gives its number to the next one (SQLite). Until Study Pet's history is in, a typed one is only hidden, and the import deletes it. `delete_row` in `tasks.rs`, the only way a task is deleted, closes its cards and takes their keys away, so the new task starts without any.
 - **In the app window** page labels are under "Pages to label", with Private as a fifth answer: today's unknown apps and sites, and the cards of earlier days. All other cards are under "Waiting for you", above everything else in Day.
 - **Answering:** Rust builds the card again and takes only a button it has now. So a second click, or "Start" for a task that is no longer the most urgent, changes nothing. The answer, and the task or rule it changes, are one transaction; then the card goes.
 - **15 seconds** are looked at with the 5-second samples, so a card is open for 15 to 20. Under the pointer it stays. Rust asks macOS where the pointer is, because a page hears of it only in the window with the keyboard.
@@ -345,9 +348,53 @@ A change to the built-in lists needs its own numbered step, which removes the `d
 - **A fix, or one taken back:** only the days on which that page was open, past ones too.
 - **A model file that appears, changes or goes, and step 7 itself:** none.
 
-**When a site becomes Private,** its pages and their fixes are deleted, and its lines go from `near` of the other fixes. An app that becomes Private is only "Private" there. `PRAGMA secure_delete` overwrites what is deleted from then on. Not cleaned: the copies from before an update (`pet.db.v3` and so on), and what an older version had deleted in the same file.
+**When a site becomes Private,** its pages and their fixes are deleted, and its lines go from `near` of the other fixes. An app that becomes Private is only "Private" there. `PRAGMA secure_delete` overwrites what is deleted from then on. Not cleaned: the copies from before an update (`pet.db.v3` and so on) and from before the import (`pet.db.before-import`), and what an older version had deleted in the same file.
 
-**Moving the history:** Pet Agent copies Study Pet's file and runs the same numbered steps on it, so there is no separate import code. Saved feed entries are cleared from the copy, because their secrets are in Study Pet's Keychain entries. Pet Agent's own `mode_fix` rows are put back afterwards. Saved day totals are removed only for days with a site whose built-in label changed.
+**Moving the history** (`import.rs`, started only by the click in Settings):
+
+1. Refuse, in words, if it was done before, if the file is missing, or if any program has it open. macOS is asked which programs do (`proc_listpidspath`), so a Study Pet started in any way is found.
+2. Copy Study Pet's file, with the journal that a forced kill may have left, to `pet.db.import` beside `pet.db`. If the files changed meanwhile, refuse. Only the copy is opened, so SQLite repairs the copy and never writes in Study Pet's folder.
+3. Check the copy: whole, version 0 to 3, and no table or column missing that its version has. Then run the same numbered steps on it as on any older file, and read the times (below). A row with another time is deleted from the copy and counted.
+4. Copy `pet.db` to `pet.db.before-import`, then join the two in one transaction. The setting `study_pet`, with the date and the numbers, is written in the same transaction and refuses a second time. A crash at any moment leaves the old state or the new one. The copy of Study Pet's file is deleted at the end, or at the next start.
+
+Steps 1 to 3 run beside the app. In step 4 the app's own notes wait: about a second for two years and 430,000 rows.
+
+| Data | Where both have something |
+| --- | --- |
+| Time: apps, pages, sound | Pet Agent's rows stay as they are. Study Pet's are cut where Pet Agent has the same kind of row; a page also where Pet Agent has "Private". They get numbers below 0, because the newest row must stay Pet Agent's |
+| Private | What is Private in either, and the built-in list, comes in as "Private" without a name, and pages on such sites not at all. Pet Agent's other answer wins. A site or app that only Study Pet calls Private becomes Private in Pet Agent's history too |
+| Answers about apps and sites | Pet Agent's stays. Study Pet's fills what has none. What was asked and not answered is not asked again |
+| Answers for mixed sites (built-in, or `mixed` in the model file) | "Private" comes in. Any other stays out. Its mode goes into `guess` of Study Pet's pages on that site, with `sure` and `least` empty, before the two are joined |
+| Page fixes, guesses, cards | Pet Agent's stay. Other pages that come in have no guess |
+| Tasks from a feed | The same source and number is one task, with Pet Agent's title, time and page |
+| Typed tasks | One task if title, course and due time are the same; without a due time only if both are still to do. Each row is matched once. One deleted in Pet Agent before the import is kept hidden until then, so it stays deleted (`remove_task` in `tasks.rs`). One deleted in Study Pet left no trace there, so Pet Agent's stays |
+| A task in both | Done or deleted in either is done or deleted, as far as the line above allows. Estimate, planned day and reminder are filled if Pet Agent has none |
+| A new task that is overdue | `reminded_at` is the time of the import, so "Did you submit it?" is not asked |
+| "Right now I'm ..." | Pet Agent's stays. Study Pet's counts outside of it, and where Pet Agent noted something only for the time that Study Pet noted too. One left on ends with the last thing noted |
+| Old timer sessions | All come in, with their task if it is there |
+| Settings | Daily minutes, voice, block, break and sounds only where Pet Agent has none stored. Hidden courses of both. Counting by itself starts at the earlier of the two days |
+| Saved day totals | Study Pet's come in. Removed, so counted again: days on which both noted something, days with an app or site whose answer differs, with a page that has a fix, or with a site whose built-in label changed |
+| Streak and freezes | Not stored in either app: counted from the totals, with the same code |
+| Feeds, Google, events, look-away, break | Not carried over |
+
+**What an empty `sure` beside a `guess` means:** not the classifier but the user decided: with the model file's own list, or with an old answer in Study Pet (numbers below 0). It counts as sure for the day and the keeper. No card asks about it, and the random test page (L-4) is never one. "Pages today" calls it a guess only where it came from the model file's list.
+
+**Every form Study Pet wrote,** from its whole git history, `4b044e7` (October 3, 2026) to `c2768c5`:
+
+| Column | Forms, and the commits that wrote them | Import |
+| --- | --- | --- |
+| `session` times | "…+00:00", chrono's `to_rfc3339`, from `4b044e7` until the timer went in `8a4bce7`. An empty end is allowed and was never written | Taken, stored with "Z" |
+| `session.label`, `task_id` | Since versions 1 and 2; empty before, or when the task is gone | Taken |
+| `app_span`, `activity_span`, `audio_span` times | "…Z", since `c0a98c7`, `223797c`, `c1daee9` | Taken |
+| `mode_declaration` times | "…Z", since `6d1b4a6`; an empty end while in force | Taken; ended as the table above says |
+| `app_rule` | Key in lower case; study, work, relax, private, or empty for "asked"; `asked_at` "…Z" or empty. Since `6d1b4a6` | Taken, but for mixed sites |
+| `task.due_at`, `due_date` | "…Z", or a day; never both. Python until `554bed9`, Rust since `aa9bb1b`, the same form | Taken as they are |
+| `task`: `done_at`, `created_at`, `reminded_at`, `hidden_at` | "…Z" or empty; `hidden_at` since version 3 (`485eec3`), `reminded_at` filled since `c90c6af`. `planned_for` was never written | Taken as they are |
+| `task_source_link` times | "…Z"; `removed_at` empty while in the feed | Taken as they are |
+| `day_total` | A day and whole seconds, since `64a3bc9` | Taken, or counted again |
+| `setting` | The daily minutes as a number with a fraction (`40.0`); `auto_since` a day; all others text | Those in the table above |
+| `preset`, `calendar_event`, `feed_*` settings | Since `4b044e7` and `e1dcfdf` | Not taken: no timer here, and events come with the next sync |
+| Tables of an older file | 1: `session`, `setting`. 2: with tasks. 3: from `485eec3` on, and five commits added tables without a new number | The missing ones are made, empty |
 
 **Secrets:** feed addresses and the Google token are in the Keychain under `com.hiennguyen.petagent`. The database is not encrypted.
 
@@ -383,7 +430,8 @@ A change to the built-in lists needs its own numbered step, which removes the `d
 | Where the pet's windows go, and what it shows | Unit tests with made-up screens, in `notch.rs` and `rules/pet.rs` |
 | Notch: keyboard, Spaces, full screen | By hand, with the step 0 list. The screen-control tool could not click an app like this |
 | Staying on | By hand: restart, forced kill, a night asleep, Quit |
-| CPU and memory | Measured over a full day (A-12) |
+| Moving the history | Unit tests for each rule, each kind of broken file and random pairs of made-up histories |
+| CPU and memory | Measured over a full day (A-12), with `tools/measure_day.py` |
 
 ## What each build step adds
 

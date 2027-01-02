@@ -436,6 +436,59 @@ syncButton.onclick = () =>
     }
   });
 
+// ---- Study Pet's history, brought in once (src-tauri/src/import.rs) ----
+
+type Brought = { at: string; days: number; tasks: number; answers: number; mixed: number; unread: Record<string, number> };
+const unreadNames: Record<string, string> = {
+  app_span: "times in an app",
+  activity_span: "times on a page",
+  audio_span: "times with sound",
+  mode_declaration: "“Right now I'm …”",
+  session: "old timer entries",
+};
+async function showBrought(done: Brought | null) {
+  $("bring").hidden = done !== null;
+  if (!done) return;
+  const when = new Date(done.at).toLocaleDateString([], { month: "long", day: "numeric" });
+  const missing = (await invoke<Feed[]>("feeds").catch(() => [])).filter((f) => !f.set).map((f) => sourceNames[f.source]);
+  const unread = Object.entries(done.unread);
+  $("bring-result").className = "";
+  $("bring-result").textContent =
+    `Brought in on ${when}: ${plural(done.days, "day")}, ${plural(done.tasks, "new task")} and ${plural(done.answers, "new answer")}.` +
+    (done.mixed ? ` Not taken over: ${plural(done.mixed, "answer")} about sites with all kinds of pages, such as GitHub. Your old days keep them; from now on each page there is looked at by itself.` : "") +
+    (unread.length ? ` Left out, because the time in them could not be read: ${unread.map(([table, n]) => `${unreadNames[table]} (${n})`).join(", ")}.` : "") +
+    (missing.length ? ` Connect ${missing.join(" and ")} again under Imports: Study Pet's addresses and sign-in stay with Study Pet.` : "");
+}
+const sure = (ask: boolean) => {
+  $("bring-ask").hidden = ask;
+  $("bring-sure").hidden = !ask;
+  $(ask ? "bring-yes" : "bring-ask").focus();
+};
+$("bring-ask").onclick = () => {
+  $("bring-result").textContent = "";
+  sure(true);
+};
+$("bring-no").onclick = () => sure(false);
+$("bring-yes").onclick = async () => {
+  const result = $("bring-result");
+  $("bring").hidden = true;
+  result.className = "quiet";
+  result.textContent = "Bringing it in. This can take a minute…";
+  result.focus(); // the buttons are gone
+  try {
+    await showBrought(await invoke<Brought | null>("study_pet", { bring: true }));
+    run(() => Promise.all([loadSounds(), loadKeeper()]));
+    await reload(); // the days to count again, and what follows from them
+  } catch (e) {
+    $("bring").hidden = false;
+    sure(false);
+    result.className = "late";
+    result.textContent = `${e}`;
+  }
+};
+const loadBrought = () => run(async () => showBrought(await invoke<Brought | null>("study_pet", { bring: false })));
+loadBrought();
+
 // ---- courses: which imported courses show on the task list ----
 
 async function loadCourses() {
@@ -469,9 +522,10 @@ threshold.onchange = () => {
 
 const sounds = $<HTMLInputElement>("sounds");
 sounds.onchange = () => run(() => invoke("sounds", { on: sounds.checked }));
-run(async () => {
+const loadSounds = async () => {
   sounds.checked = await invoke<boolean>("sounds");
-});
+};
+run(loadSounds);
 
 // A-5: null where the app cannot stay on, such as a dev build (src-tauri/src/launch.rs)
 const stayOn = $<HTMLInputElement>("stay-on");
@@ -650,7 +704,8 @@ breakAfter.onchange = () => {
   if (breakAfter.reportValidity())
     run(async () => showKeeper(await invoke<Keeper>("keeper", { breakAfter: breakAfter.valueAsNumber })));
 };
-run(async () => showKeeper(await invoke<Keeper>("keeper")));
+const loadKeeper = async () => showKeeper(await invoke<Keeper>("keeper"));
+run(loadKeeper);
 
 // PR-10: macOS is only ever made to ask from this button, which sits under the explanation
 async function loadAccessibility(ask = false) {
@@ -839,6 +894,7 @@ run(() =>
   listen("tasks", () => {
     run(loadImports);
     run(refreshSyncResult);
+    if ($("bring").hidden) loadBrought(); // a feed may be connected by now
   }),
 );
 run(() => listen<number>("task", (e) => run(() => showTask(e.payload))));

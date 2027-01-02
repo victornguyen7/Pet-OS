@@ -178,7 +178,7 @@ pub(crate) fn merge_tasks(conn: &Connection, typed: i64, imported: i64) -> rusql
 /// Really deletes a task; the only way to. SQLite may give its id to the next task, which must not meet this one's
 /// cards: they close and give up their keys. Their rows stay, so a card's own id is never given twice while a
 /// window may still show it. The other tables with a task's id have foreign keys.
-fn delete_row(tx: &Connection, id: i64) -> rusqlite::Result<usize> {
+pub(crate) fn delete_row(tx: &Connection, id: i64) -> rusqlite::Result<usize> {
     tx.execute(
         "UPDATE card SET key = 'old:' || id, about = NULL, closed_at = coalesce(closed_at, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
          WHERE kind != 'page' AND about = CAST(?1 AS TEXT)",
@@ -240,12 +240,13 @@ pub(crate) fn set_task_done(db: State<Db>, id: i64, done: bool) -> Result<(), St
 }
 
 /// Deletes a task the user typed. An imported one is only hidden: deleting it would drop its source
-/// link, and the next sync would import it again as new.
+/// link, and the next sync would import it again as new. So is a typed one until Study Pet's history is in, which may
+/// have it too; the import deletes it then (bring_tasks in import.rs).
 pub(crate) fn remove_task(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
     let hidden = tx.execute(
         "UPDATE task SET hidden_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-         WHERE id = ?1 AND EXISTS (SELECT 1 FROM task_source_link WHERE task_id = ?1)",
+         WHERE id = ?1 AND (EXISTS (SELECT 1 FROM task_source_link WHERE task_id = ?1) OR NOT EXISTS (SELECT 1 FROM setting WHERE key = 'study_pet'))",
         [id],
     )?;
     if hidden == 0 {

@@ -29,7 +29,7 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | 3.3 | The cards | Done, tested by a second agent, fixes retested by a third; hand checks wait for the user |
 | 3.4 | The black app window; issues 41 to 44 | Done, tested by a second agent; hand checks wait for the user |
 | 3b | Classifier and fixes; issues 45 to 52 | Done, tested by a second agent, fixes retested by a third; issues 53 to 56 fixed and tested; hand checks wait for the user |
-| 4 | Move the history, measure a day | Not started |
+| 4 | Move the history, measure a day | Import done, tested by a second agent, fixes retested by a third; issues 65 to 67 in progress, then a new app. The real import and the measured day wait for the user |
 | 4b | Retraining from fixes | Waits for a few weeks of fixes |
 | 5 | Agent | Dropped: the user's own classifier is the only model |
 | 6 | Publish | Not started |
@@ -122,6 +122,23 @@ Points 19 to 21 also need the Chrome extension: load `extension/` as described u
 19. **The model (matters most).** Settings, "What the pet has learned", says "In use: your classifier from December 30, 2026". Open a page on the site you allowed, and wait a minute: in Day, under "Pages today", it has a mode with "a guess", or "Unknown". If one says "Relax, a guess" (not on Reddit, which always nudges then), stay on it for 2 minutes with the eyes open: if the classifier is very sure, the same small card as for a Relax site opens, with the name of the site, and if not, nothing comes.
 20. **One click (matters most).** Pick another mode for the newest page: the button lights up, and the timeline and the total follow at once, without 3 minutes. If the app says that the page has changed, it got another title since the list was drawn, and nothing was stored: the list now shows the new one, so click once more, with a single click. Quit and open the app: the label is still there. "Forget" the page in Settings: the guess is back.
 21. **A question about one page.** With the eyes closed, and after every waiting card is answered, leave a page that says "Unknown" in front for 3 minutes, on a site with all kinds of pages: GitHub, Google Docs, a Google search, ChatGPT or Claude. Within a minute more a card asks "What is this page for?" with one button outlined. On a site the pet does not know, the card asks about the whole site instead. If no page is "Unknown", skip this. From the second day on, one card a day asks about a page of the day before that you have not labeled, without a guess. While it waits, that page is not under "Pages today", so that its guess does not show.
+
+**Study Pet's history and the full day (step 4)**
+
+Needs an app built with step 4. Do point 22 once, when you want Pet Agent to take over.
+
+22. **Bring it in (matters most).** In Study Pet, note today's streak and freezes, and the study minutes of two older days on which Pet Agent did not run. Leave Study Pet open and choose "Bring in Study Pet's history" in Pet Agent's Settings, then "Bring it in": it says that Study Pet is open, and nothing changes. Quit Study Pet and do it again. Within about a minute it shows the days, tasks and answers. If macOS asks whether Pet Agent may open another app's data, that is this step.
+23. **Compare.** In Wrap up the two older days have the same minutes, unless LinkedIn or another site with a new rule was open on them, or an app or site that has another answer in Pet Agent. The streak is usually the same or longer, because Pet Agent's own days count too. It can be shorter: LinkedIn was Work and is Life now, and days that both apps noted are counted again. If it is, write down which day lost minutes. If the result under the button says that something could not be read, send that line to the lead. Every task is there once. Open Study Pet: it is as it was. Quit it again.
+24. **Connect again.** Under Imports connect Canvas and Google Calendar, and sync: no assignment is there twice.
+25. **A full day (A-12).** Run the line below in Terminal in the morning and leave its window open. It ends by itself after 24 hours, or with Ctrl-C, and prints the result; send that to the lead. It notes numbers only.
+    `python3 ~/PetAgent/tools/measure_day.py`
+
+**To go back to before point 22,** choose Quit in the icon's menu, wait until the icon is gone, run this, and open Pet Agent. What Pet Agent noted since then is only in `pet.db.after-import`.
+
+```bash
+cd ~/Library/"Application Support"/com.hiennguyen.petagent &&
+mv pet.db pet.db.after-import && cp pet.db.before-import pet.db
+```
 
 **Later, in daily use**
 
@@ -408,3 +425,41 @@ The names must end in `petagent`: `com.hiennguyen.pet` is Study Pet. In Keychain
   - **Hand checks:** the install, model and removal lines work in made-up folders, a second install stops before it deletes anything, and the order works over the step 2c app. Added: what "the page has changed" means, and that the extension need not be loaded again.
   - **Not checked:** real clicks and keys, the real `launchctl` and signing key, VoiceOver, Chrome's own block page, a refused card in the real notch, and a real day with the real model.
 - **Jan 1, 2027 · lead:** #53 to #55 passed; #56 taken in as the tester tried it. The app in `release/` is built from this commit and has steps 3 and 3b. Step 4 is next.
+- **Jan 1, 2027 · builder, step 4:** "Bring in Study Pet's history" in Settings (`src-tauri/src/import.rs`) and the measurement of a full day (`tools/measure_day.py`), waiting for a test. Built and tried with made-up data only: Study Pet's real data was not opened, listed or looked at. No new crate, table or column.
+  - **How it joins the two** is in `architecture.md`, "Moving the history", with a table. `spec.md` said that Pet Agent's "other test data is replaced"; it now stays, because the user has been using the app.
+  - **Against Study Pet's own code:** it wrote 60 made-up histories of 100 days in a scratch folder and counted them. After the import the minutes of every day and the streak with its freezes are the same in all 60, with the saved totals and when every day is counted again.
+  - **Random pairs:** 12 pairs of 29 days; each day has exactly the seconds of both apps together.
+  - **Killed in the middle** 40 times: 33 times the old state, 7 times the new one, 19 times with a journal left. Of every eighth, a second try worked, or said that it is done. Study Pet's file never changed.
+  - **Big file,** two years, 430,000 rows, release build: 1.5 s to copy and check beside the app, then 1.0 s in which the app's notes and its window wait. All 488 days counted again take 1.9 s.
+  - **A day is now found through the index** (`ON_DAY` in `modes.rs`): with years of rows today's label takes 2 ms.
+  - **Known:** Study Pet's answers about sites with all kinds of pages come in too, and then decide for the whole site before the classifier does. "Forget" in Settings takes one back.
+  - **Checks:** `cargo test`: 182 passed, 0 failed, 3 skipped, and the fetcher's 1; 7 are new. `npm test`: 3 passed. `npm run build` passes. Settings in Chrome without a window, with a stand-in for Rust: the question, Cancel, a refusal, the result, and where the focus is. The measurement against a small program of our own: 19.5% where it used 20%, and its restart was seen.
+  - **Not checked:** the button in the real app, whether macOS asks before one app reads the other's folder, VoiceOver, the real history, and a measurement of the real app or over a sleep.
+- **Jan 1, 2027 · lead:** the user decided that Study Pet's answers for mixed sites stay out (`spec.md`, "Moving the history"). Not in the code yet: a fixer adds it after the test of step 4.
+- **Jan 1, 2027 · tester, step 4:** not ready for the real history because of #60; the rest holds. Made-up data only, written with Study Pet's own code; Study Pet's real data was not opened, listed or looked at. New: #60 (high) to #64.
+  - **The original:** the same bytes, times and folder after an import, a refusal, 120 kills, and with the journal or WAL of a writer that was killed in the middle; the copy then had the finished rows and none of the half-done ones. A full disk, and folders that may not be written or read, changed nothing.
+  - **Random pairs,** counted second by second by a program of my own: 60 pairs of 73 days in six time zones, then 30 with a week of Pet Agent and 70 with a new one. Nothing lost, nothing twice, no day longer than the clock. With clean days and a new Pet Agent, all 40 streaks were the same as in Study Pet's own code.
+  - **Tasks:** 60 pairs with feeds and typed tasks, then two syncs: none twice, and none back that was done or deleted in a feed. With 30 overdue tasks never asked about, 6 cards open in the first hour and then one question an hour; Study Pet asked about each once, so real ones should be few.
+  - **The app itself,** a scratch copy with its own name: refused while the file was open, a second click at once and one later were refused, then brought in. 90 days (102,000 rows): 1.7 s, and the notes wait 0.5 s. Two years (418,000 rows): 6.1 s, the notes wait 2.2 s and the window 1 to 2 s, 132 MB at most.
+  - **Answers for mixed sites, for the fixer:** leaving them out and keeping the saved totals is not enough. Any later answer deletes every total, and 895 of 1,170 days then fell. Keeping the mode with the stretch, as `guess` without `sure`, in the copy before the two are joined: 0 days fell, also after a later answer.
+  - **Checks:** `cargo test`: 182 passed, 0 failed, 3 skipped, and the fetcher's 1. `npm test`: 3 passed. `npm run build` passes, `npm audit` finds 0. `ON_DAY` gives the same rows as before on 3,424 days in eight time zones. No private data in the change.
+  - **Not checked:** the real history, whether macOS asks before the folder is read, VoiceOver, and the measurement over a real sleep or of the real app.
+  - **A mistake of mine:** one run of 28 seconds used an older test program with the daily app's name, in a scratch home and without the Keychain. The daily app was not running. It left only a dead `/tmp/com_hiennguyen_petagent_si.sock`, which the app replaces at its next start.
+- **Jan 2, 2027 · fixer, step 4:** #60 to #64 fixed, and answers for mixed sites stay out, as the tester tried it; all waiting for a test. Made-up data only: Study Pet's real data was not opened, listed or looked at.
+  - **#60:** every statement that ever wrote to Study Pet's database, in all 57 commits, is now a table in `architecture.md`, "Moving the history". The only form that was refused is the old timer's "+00:00". Files of versions 1 and 2, and of version 3 from before all its tables, were refused too and are taken now. A time that cannot be read no longer refuses the file: that row is left out and counted. The four new fixtures were made by running the SQL of those commits, not their compiled programs.
+  - **Mixed sites:** the day totals stay the same after the import, after a later answer, after "Forget" of an answer given in Pet Agent, and after a page fix was made and taken back. Without the kept mode the same test fails. Under "Pages today" such a page does not say "a guess".
+  - **"Forget" of any other old answer** still lowers old days, as it did in Study Pet.
+  - **Decisions:** a typed task deleted in Pet Agent is only hidden until the import, which then deletes it; without that it would come back. Someone who never imports keeps those hidden rows. New tasks that were overdue before the import are not asked about by card. Quits and crashes both count as "Started again".
+  - **Checks:** `cargo test`: 187 passed, 0 failed, 3 skipped, and the fetcher's 1; 5 are new. `npm test`: 3 passed. `npm run build` passes. The measurement against a small program of our own that stopped, came back and stopped: 1 restart. The sleep, the own window and the lock screen only with stand-ins.
+  - **Not checked:** the new lines of the result in the window, the real refusal of macOS, a really full disk (the removal of the part was tried with a failed rename), a real sleep, and a big file in the app (the new check of the times alone takes 0.6 s for 430,000 rows).
+- **Jan 2, 2027 · second tester, step 4:** #60 to #64 pass and are closed. New: #65 (medium), #66 and #67 (low). Made-up data only: Study Pet's real data was not opened, listed or looked at.
+  - **The forms:** a list made from Study Pet's 57 commits before reading the table in `architecture.md`: the same. Ten of its versions, from `4b044e7` to `c2768c5`, were compiled without its app and wrote one file over 90 days on a made-up clock, upgrading it as the real one was. It came in whole: all rows, all 82 days and the streak the same. Its old Python gave the same labels on all 75 saved days.
+  - **Random pairs:** 40 pairs in six time zones, counted second by second by a program of my own: nothing lost, nothing twice; the only day that fell wrongly is #66. 20 more with a new Pet Agent: the same streak and freezes as Study Pet's own code, each time. Two syncs after each: no task twice, none back.
+  - **Mixed sites:** no old day fell after an answer and "Forget" on a mixed site, a page fix made and taken back, another model file, or none. New visits are asked of the classifier. An answer about something that had none, and "Forget" of an old answer, still change old days, as in Study Pet.
+  - **Killed** 171 times at random moments, many before or after the import itself, which takes 0.4 to 0.7 s: 130 times the old state, 41 times the new one, 5 times with a journal left. A third had Study Pet's own journal or WAL from a crash. Its folder never changed, and the next try worked or said that it is done.
+  - **Overdue tasks:** with 31 old ones, one "Tasks left" card in the first hour and one at 8 PM, and no "Did you submit it?".
+  - **The app itself,** a copy with its own name, made-up home, no Keychain and the two fixes tried for #65 and #66: refused while the file was open, two at once gave one result and one refusal, a third was refused, and Settings showed the result after a reload. With 405,000 rows: 4.6 s, of which the app's notes wait 1.4 s.
+  - **Words:** each result and refusal in Chrome at 1180 and 560 px: nothing cut off, and the focus stays in the section.
+  - **Checks:** `cargo test`: 187 passed, 0 failed, 3 skipped, and the fetcher's 1, in a copy with a stand-in for the Keychain. `npm test`: 3 passed. `npm run build` passes, `npm audit` finds 0. No private site in 261 added lines and 6 new files.
+  - **Not checked:** the real history, whether macOS asks before the folder is read, VoiceOver, real clicks, the real Keychain, and the measurement over a real sleep or of the real app.
+- **Jan 2, 2027 · lead:** step 4 passed and is committed. #65 to #67 are fixed and tested before the app with the import goes into `release/`.

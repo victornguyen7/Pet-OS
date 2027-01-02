@@ -98,12 +98,13 @@ fn ask_about_pages(conn: &Connection, secs: i64, today: &str) -> rusqlite::Resul
         if !mixed_site(&domain) && !crate::classifier::model().is_some_and(|m| m.own(&domain).is_some()) {
             continue; // a site without a rule is asked about as a whole
         }
-        // the key names the first stretch of this page ever, so it is the same on another day
+        // the key names the first stretch of this page ever, so it is the same on another day; those from Study Pet, which
+        // have numbers below 0 (import.rs), came later
         conn.execute(
             &format!(
                 "INSERT OR IGNORE INTO card (key, kind, about, show_at)
                  SELECT '{SPAN}' || min(a.id), 'page', '{SPAN}' || ?3, strftime('%Y-%m-%dT%H:%M:%SZ', ?4, 'unixepoch')
-                 FROM activity_span a JOIN activity_span b ON a.domain = b.domain AND a.title = b.title WHERE b.id = ?3 AND {ROOM}
+                 FROM activity_span a JOIN activity_span b ON a.domain = b.domain AND a.title = b.title WHERE b.id = ?3 AND a.id >= 0 AND {ROOM}
                  HAVING min(a.id) IS NOT NULL"
             ),
             (today, PAGES as i64, span, secs),
@@ -588,6 +589,7 @@ mod tests {
         let lab = task(&conn, "Lab", 1);
         let first = due(lab).remove(0);
         conn.execute("UPDATE card SET answer = 'start:1', closed_at = show_at WHERE id = ?1", [first.id]).unwrap(); // answered
+        conn.execute("INSERT INTO setting VALUES ('study_pet', '{}')", []).unwrap(); // from then on a typed task is really deleted
         remove_task(&conn, lab).unwrap();
         assert_eq!(task(&conn, "Lab again", 1), lab); // SQLite gives the number again
         let second = due(lab).remove(0);

@@ -11,7 +11,7 @@ use crate::rules::labels::{classify, label_day, open_site, Guess, Mode, Rules, S
 
 /// A declaration ends at the local midnight after it was made, so "Relax" left on in the evening does
 /// not label the next morning. Every reader calls this first, since the app may have been shut overnight.
-fn expire(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn expire(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE mode_declaration SET ended_at = strftime('%Y-%m-%dT%H:%M:%SZ', date(started_at, 'localtime', '+1 day'), 'utc')
          WHERE ended_at IS NULL AND date(started_at, 'localtime') < date('now', 'localtime')",
@@ -44,8 +44,10 @@ pub(crate) fn declared(conn: &Connection) -> rusqlite::Result<Option<String>> {
 }
 
 /// Rows that started on one local day: `?1` is "YYYY-MM-DD", or NULL for today. A string that is no
-/// day matches nothing.
-pub(crate) const ON_DAY: &str = "date(started_at, 'localtime') = coalesce(?1, date('now', 'localtime'))";
+/// day matches nothing. The two days around it are for the index on started_at, which is in UTC: years of history
+/// need not be read for one day.
+pub(crate) const ON_DAY: &str = "date(started_at, 'localtime') = coalesce(?1, date('now', 'localtime'))
+    AND started_at >= date(coalesce(?1, date('now', 'localtime')), '-1 day') AND started_at < date(coalesce(?1, date('now', 'localtime')), '+2 days')";
 
 /// Pages, each with the user's fix for it, if any.
 const PAGES: &str = "activity_span LEFT JOIN (SELECT domain AS d, title AS t, mode AS fix FROM mode_fix) ON d = domain AND t = title";
@@ -127,10 +129,16 @@ pub(crate) fn set_rule(conn: &Connection, key: &str, name: &str, mode: &str) -> 
         (key, name, mode),
     )?;
     if mode == "private" {
-        forget_private(conn, key)?;
-        conn.execute("UPDATE app_span SET app = 'Private', bundle_id = NULL WHERE lower(coalesce(bundle_id, app)) = lower(?1)", [key])?;
-        conn.execute("DELETE FROM activity_span WHERE lower(domain) = lower(?1)", [key])?;
+        make_private(conn, key)?;
     }
+    Ok(())
+}
+
+/// Takes the name of an app or site off everything noted so far.
+pub(crate) fn make_private(conn: &Connection, key: &str) -> rusqlite::Result<()> {
+    forget_private(conn, key)?;
+    conn.execute("UPDATE app_span SET app = 'Private', bundle_id = NULL WHERE lower(coalesce(bundle_id, app)) = lower(?1)", [key])?;
+    conn.execute("DELETE FROM activity_span WHERE lower(domain) = lower(?1)", [key])?;
     Ok(())
 }
 
@@ -350,8 +358,12 @@ pub(crate) fn pages_on_day(conn: &Connection) -> rusqlite::Result<Vec<Page>> {
     .query_map([], |r| {
         let domain: String = r.get(2)?;
         let thing = Thing { domain: Some(domain.clone()), fix: read(r.get(3)?), guess: read(r.get(4)?), ..Default::default() };
-        let (mode, source) = classify(&thing, None, &rules, false);
-        Ok(Page { id: r.get(0)?, title: r.get(1)?, site: site_name(&domain), mode, source, seconds: r.get(5)? })
+        let (mode, mut source) = classify(&thing, None, &rules, false);
+        let id = r.get(0)?;
+        if id < 0 && source == Some(Source::Guess) {
+            source = Some(Source::Learned); // from Study Pet (import.rs): the user's answer about the site
+        }
+        Ok(Page { id, title: r.get(1)?, site: site_name(&domain), mode, source, seconds: r.get(5)? })
     })?
     .collect()
 }

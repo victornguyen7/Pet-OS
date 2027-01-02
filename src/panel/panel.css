@@ -776,8 +776,15 @@ section:has(> #heat) {
 
 /* ---- Settings ---- */
 
-section > button {
+section > button,
+#bring > button {
   align-self: flex-start;
+}
+
+/* their lines and buttons are spaced as those of the section */
+#bring:not([hidden]),
+#bring-sure:not([hidden]) {
+  display: contents;
 }
 
 summary {

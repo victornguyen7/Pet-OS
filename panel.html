@@ -192,6 +192,24 @@
               upload the .ics file. A file does not update itself: upload a new one when your calendar changes.
             </p>
           </section>
+          <section id="study-pet">
+            <h2>Study Pet's history</h2>
+            <div id="bring">
+              <p class="quiet">
+                Copies your days, tasks and answers from Study Pet into Pet Agent, once. Study Pet's own data is only read.
+                What you did or chose in Pet Agent stays, and no minute is counted twice. Quit Study Pet first.
+              </p>
+              <button id="bring-ask">Bring in Study Pet's history</button>
+              <div id="bring-sure" hidden>
+                <p>Bring it in now? There is no undo button, but a copy of Pet Agent's data from before stays in its data folder.</p>
+                <div class="row">
+                  <button id="bring-yes">Bring it in</button>
+                  <button id="bring-no">Cancel</button>
+                </div>
+              </div>
+            </div>
+            <p id="bring-result" role="status" tabindex="-1"></p>
+          </section>
           <section id="courses" hidden>
             <h2>Courses</h2>
             <ul id="course-list" class="rows"></ul>
@@ -203,8 +221,8 @@
               <ul id="learned" class="rows"></ul>
               <p class="quiet">
                 Your answers about apps and sites. Forget one and the pet may ask again. Private takes the name off what
-                is recorded, but not off the copies that updates leave in Pet Agent's data folder (“pet.db.v6”, for
-                example).
+                is recorded, but not off the copies that updates and bringing in Study Pet's history leave in Pet
+                Agent's data folder (“pet.db.v6” or “pet.db.before-import”, for example).
               </p>
               <h3>Pages you labeled</h3>
               <ul id="fixes" class="rows"></ul>

@@ -254,7 +254,7 @@ None is committed, and none needs a model. Each is a small addition once always-
 
 **Private by default:** password managers, chat and mail apps, incognito windows in Chrome, any focused password field, and anything the user marks Private.
 
-**Known holes, carried over:** private windows in browsers other than Chrome are not detected, and an unlisted app is named before the user is asked about it. An update keeps a copy of the older data, `pet.db.v6` for example. What becomes Private later stays in that copy, until the user deletes the file.
+**Known holes, carried over:** private windows in browsers other than Chrome are not detected, and an unlisted app is named before the user is asked about it. An update keeps a copy of the older data, `pet.db.v6` for example, and so does bringing in Study Pet's history (`pet.db.before-import`). What becomes Private later stays in those copies, until the user deletes the files.
 
 **What always-on changes:** the pet now records from login without being opened that day. The menu bar icon (A-8), the stored look-away (A-10) and a real Quit (A-4) are therefore part of the first version, not extras.
 
@@ -332,11 +332,17 @@ Pet Agent starts as a copy of Study Pet's code in `~/PetAgent`, with its own ide
 | Two pets watching | Double nudges and reminders | Never run both day to day |
 | Feeds and Google sign-in | Stored per app | Connect them once more in Pet Agent |
 
-**Moving the history:** on the user's request, Pet Agent copies Study Pet's `pet.db` once, with both apps closed. It only reads the original. After that the two histories are separate.
+**Moving the history:** "Bring in Study Pet's history" in Settings does it once, after a question, and shows the days, tasks and answers it found. Nothing of Study Pet is looked at before that click. Study Pet must be closed; its files are only read. After that the two histories are separate.
 
-- **Kept from Pet Agent:** the page fixes made so far, because retraining learns from them. Its other test data is replaced.
-- **Old days and the new rules:** only days with a site whose built-in label changed, such as LinkedIn, are counted again. All other days keep their saved totals. An old day's study and work time can go down or up.
-- **Not carried over:** saved feed entries, because their secrets are in Study Pet's Keychain entries. Connect the feeds once more.
+- **Both histories stay.** Nothing Pet Agent noted is replaced, and a minute that both apps noted counts once, as Pet Agent has it. What the user chose in Pet Agent wins where the two differ. The rules for each kind of data are in `architecture.md`, "Moving the history".
+- **Old days and the new rules:** counted again are only days with a site whose built-in label changed, such as LinkedIn, days with an app or site that has another answer now, and days on which both apps noted something. All other days keep their saved totals, and with them the streak. An old day's study and work time can go down or up.
+- **Private stays Private:** what is Private in either app comes in as time without a name, unless Pet Agent has another answer for it.
+- **Old answers for mixed sites** (decided on Jan 1, 2027): Study Pet's answer for a mixed site, such as GitHub or Google Docs, does not become an answer in Pet Agent, so the classifier judges each page there from now on. Two things follow. An answer "Private" always comes in. And days from before the import keep the study and work time they had: leaving an answer out is no reason to count an old day lower. Each old page on such a site keeps the mode of the old answer, also when days are counted again later; only a fix of that page changes it. Mixed are the built-in sites and those the user's model file calls mixed. The result says how many answers stayed out.
+- **What cannot be read** is not guessed at. An entry whose time makes no sense stays out, and the result says how many of each kind. Only a damaged file is refused as a whole. Files of every older Study Pet version come in.
+- **Old overdue tasks** from Study Pet are in Tasks and in "Tasks left", but no card asks "Did you submit it?" about one that was overdue before the import, unless its due time changes.
+- **Old pages get no guess of the classifier,** because the classifier did not see them. Page fixes reach them as they reach others.
+- **Not carried over:** saved feed entries, because their secrets are in Study Pet's Keychain entries. Connect the feeds once more; their tasks then meet the rows that came in.
+- **Going back:** there is no undo button. Pet Agent's data from before is beside it as `pet.db.before-import`; `build.md`, "Needs the user", says how to put it back.
 
 **Python** is needed only to train the classifier, never to run the app.
 
@@ -363,6 +369,8 @@ Each user runs their own copy, with their own database and feeds. Nothing is sha
 | Crash recovery | Back within about 10 s; at most the last minute lost |
 | Wrap up | Any day shown within a second |
 | Internet | None except the task fetcher |
+
+**Measured over a day (A-12)** with `python3 tools/measure_day.py`, which the user starts and which ends by itself after 24 hours. Once a minute it notes the processor time, memory and energy of all of Pet Agent's processes, the battery, and misses: someone is at the Mac, and the app runs but has noted nothing for a minute. The first look after a sleep, the lock screen and Pet Agent's own window do not count. Looking away does, because only the data would tell, and the result says so. It writes numbers only and does not open Pet Agent's data. Steady growth over 7 days needs a second run a week later, without a restart in between.
 
 Study Pet has the same CPU and memory targets, but its docs record no measurement of them.
 

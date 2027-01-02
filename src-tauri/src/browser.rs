@@ -169,6 +169,11 @@ fn clean(url: &str) -> Option<(String, String)> {
     Some((url.host_str()?.to_string(), url.into()))
 }
 
+/// A title with its white space made one space, which the classifier reads the same: NEAR_JOIN in modes.rs has a line break.
+pub(crate) fn one_space(title: &str) -> String {
+    title.split(crate::classifier::space).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 /// Adds one sample at `now` (epoch seconds): the open span grows, or a new one starts where it ended. The classifier
 /// is asked when a page is new or its title has changed, and its guess is saved with the page. A span keeps only its
 /// last title, but one the user has labeled, or is being asked about, keeps its own, and its time: the next title
@@ -180,9 +185,7 @@ pub(crate) fn record_page(conn: &Connection, model: Option<&Model>, url: &str, t
     if crate::modes::is_private(conn, &domain)? {
         return Ok(false);
     }
-    // white space is made one space, which the classifier reads the same: NEAR_JOIN in modes.rs has a line break
-    let title: String = title.chars().take(300).collect();
-    let title = title.split(crate::classifier::space).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
+    let title = one_space(&title.chars().take(300).collect::<String>());
     // kept under the title the user labeled, if only a counter in front differs
     let fixed = fixed_title(conn, &domain, &title)?;
     let kept = fixed.as_ref().unwrap_or(&title);

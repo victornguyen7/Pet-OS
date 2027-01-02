@@ -41,7 +41,7 @@ pub(crate) fn front_app() -> Option<(String, Option<String>)> {
 // ponytail: a fixed list by bundle ID, so an app that is not on it is still named, and a private
 // window in an ordinary app (incognito, a password field) is not seen at all. The user's own answers
 // come with "ask once and remember" and should be checked before this list.
-const PRIVATE_APPS: &[&str] = &[
+pub(crate) const PRIVATE_APPS: &[&str] = &[
     "com.1password.1password",
     "com.agilebits.onepassword7",
     "com.bitwarden.desktop",

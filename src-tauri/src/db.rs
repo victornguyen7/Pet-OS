@@ -200,15 +200,23 @@ pub(crate) fn open(path: &Path) -> Result<Connection, Box<dyn std::error::Error>
         return Err(NEWER.into());
     }
     if existed && version < STEPS.len() as i64 {
-        let (copy, part) = (path.with_extension(format!("db.v{version}")), path.with_extension("db.part"));
-        // SQLite makes the copy, so work a crash left in the journal is in it; the rename keeps an
-        // older good copy until the new one is whole
-        let _ = std::fs::remove_file(&part);
-        conn.execute("VACUUM INTO ?1", [part.to_str().ok_or("the data folder's name is not valid text")?])?;
-        std::fs::rename(&part, &copy)?;
+        copy_beside(&conn, path, &format!("v{version}"))?;
     }
     init_db(&conn)?;
     Ok(conn)
+}
+
+/// Copies the open database at `path` beside itself, as pet.db.v3 for the `ending` "v3".
+pub(crate) fn copy_beside(conn: &Connection, path: &Path, ending: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let (copy, part) = (path.with_extension(format!("db.{ending}")), path.with_extension("db.part"));
+    // SQLite makes the copy, so work a crash left in the journal is in it; the rename keeps an
+    // older good copy until the new one is whole
+    let _ = std::fs::remove_file(&part);
+    let made = || -> Result<(), Box<dyn std::error::Error>> {
+        conn.execute("VACUUM main INTO ?1", [part.to_str().ok_or("the data folder's name is not valid text")?])?;
+        Ok(std::fs::rename(&part, &copy)?)
+    };
+    made().inspect_err(|_| drop(std::fs::remove_file(&part))) // what a full disk left of it
 }
 
 /// What the user is told when `open` fails. The error itself goes to the log only: it can hold SQL.
