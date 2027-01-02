@@ -1,7 +1,8 @@
 //! Labels (spec "Activity modes"): every stretch of time is Study, Work, Relax, Life or Private.
 //!
-//! Signals, strongest first: a Private app (the gate already took its name), the user's declaration,
-//! a learned rule, the category of the app or site, then context (an old focus block was running).
+//! Signals, strongest first: a Private app (the gate already took its name), the user's declaration, a fix for that
+//! page, a learned rule, the category of the app or site, the classifier's guess, then context (an old focus block
+//! was running). The fix and the guess are handed in with the page: nothing here asks the model or the database.
 //! A label changes only after about 3 minutes; shorter detours keep the label they interrupt.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,7 +12,7 @@ use serde_json::{json, Value};
 
 const SMOOTH_SECS: i64 = 180;
 pub(crate) const GAP_SECS: i64 = 15; // as in browser.rs: two spans further apart than this are not neighbors
-const ASK_SECS: i64 = 180; // an app or site nothing knows is asked about once it has had this long in front today
+pub(crate) const ASK_SECS: i64 = 180; // an app, a site or a page nothing knows is asked about once it has had this long in front today
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -23,14 +24,25 @@ pub(crate) enum Mode {
     Private,
 }
 
+/// What was saved with a page on a mixed site, or on one without a rule, when it was noted (record_page in browser.rs).
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Guess {
+    Unsure, // the classifier was asked, and not sure enough
+    #[serde(untagged)]
+    Is(Mode),
+}
+
 /// Where a label came from (the spec's label source). `Music` is a music app or site, which has no mode, and
 /// `Tempting` a site in TEMPTING, which has none either.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Source {
     Declared,
+    Fixed, // the user's word about this page (L-1)
     Learned,
     Rule,
+    Guess,
     Context,
     Smoothed,
     Music,
@@ -46,6 +58,8 @@ pub(crate) struct Thing {
     pub(crate) app: Option<String>,
     pub(crate) bundle_id: Option<String>,
     pub(crate) domain: Option<String>,
+    pub(crate) fix: Option<Mode>,    // of a page
+    pub(crate) guess: Option<Guess>, // of a page
 }
 
 impl Thing {
@@ -80,8 +94,8 @@ pub(crate) const LIFE: &[&str] = &[
     "linkedin.com", "meet.google.com", "zoom.us", "webex.com", // meetings are Life
     "booking.com", "expedia.com", "kayak.com", "airbnb.com", "instacart.com", "doordash.com", "ubereats.com", "grubhub.com",
 ];
-// The page decides here, not the site: unknown until the classifier (step 3b), and never asked about, because
-// one answer for the whole site would silence the classifier. MIXED in training/pick_visits.py, with TEMPTING.
+// The page decides here, not the site: the classifier's guess, else unknown. Never asked about as a site, because
+// one answer for all of it would silence the classifier. MIXED in training/pick_visits.py, with TEMPTING.
 const MIXED: &[&str] = &[
     "claude.ai", "chatgpt.com", "gemini.google.com", "www.google.com", "docs.google.com", "calendar.google.com", "github.com",
 ];
@@ -103,12 +117,35 @@ const BROWSERS: &[&str] = &[
 #[derive(Clone, Copy)]
 enum Category {
     Is(Mode),
+    Guessed(Mode),
     Music,
     Mixed,
     Tempting,
 }
 
 fn category(thing: &Thing) -> Option<Category> {
+    // one that was guessed was on a mixed site or without a rule then, also where a list now says more: a list from
+    // the author's model file can make a part of a school's site mixed
+    match (thing.guess, listed(thing)) {
+        (Some(Guess::Is(mode)), _) => Some(Category::Guessed(mode)),
+        (Some(Guess::Unsure), Some(Category::Is(_))) => Some(Category::Mixed),
+        (_, found) => found,
+    }
+}
+
+/// The site decides nothing: the classifier may be asked about a page on it. `mixed`: one page says nothing about the rest.
+pub(crate) fn open_site(domain: &str) -> bool {
+    let site = Thing { domain: Some(domain.into()), ..Default::default() };
+    mixed_site(domain) || listed(&site).is_none()
+}
+
+pub(crate) fn mixed_site(domain: &str) -> bool {
+    let site = Thing { domain: Some(domain.into()), ..Default::default() };
+    matches!(listed(&site), Some(Category::Mixed | Category::Tempting))
+}
+
+/// What the built-in lists say.
+fn listed(thing: &Thing) -> Option<Category> {
     let listed = |key: &str| {
         if STUDY.contains(&key) {
             Some(Category::Is(Mode::Study))
@@ -150,11 +187,15 @@ pub(crate) fn classify(thing: &Thing, declared: Option<Mode>, rules: &Rules, in_
     if declared.is_some() {
         return (declared, Some(Source::Declared));
     }
+    if thing.fix.is_some() {
+        return (thing.fix, Some(Source::Fixed));
+    }
     if let Some(mode) = rules.get(&thing.key()) {
         return (Some(*mode), Some(Source::Learned));
     }
     match category(thing) {
         Some(Category::Is(mode)) => (Some(mode), Some(Source::Rule)),
+        Some(Category::Guessed(mode)) => (Some(mode), Some(Source::Guess)),
         Some(Category::Music) => (None, Some(Source::Music)),
         Some(Category::Tempting) => (None, Some(Source::Tempting)),
         Some(Category::Mixed) | None if in_session => (Some(Mode::Study), Some(Source::Context)),
@@ -202,6 +243,10 @@ impl Labeled {
     /// Declared and Private time is never relabeled.
     fn fixed(&self) -> bool {
         self.source == Some(Source::Declared) || self.mode == Some(Mode::Private)
+    }
+    /// The user's word about a page: it keeps its label however short it was, and adds to the same label around it.
+    fn by_hand(&self) -> bool {
+        self.source == Some(Source::Fixed)
     }
     fn tempting(&self) -> bool {
         self.source == Some(Source::Tempting)
@@ -258,7 +303,7 @@ fn merge(spans: Vec<Labeled>) -> Vec<Labeled> {
     let mut out: Vec<Labeled> = Vec::new();
     for s in spans {
         match out.last_mut() {
-            Some(last) if last.mode == s.mode && last.fixed() == s.fixed() && last.tempting() == s.tempting() && s.start - last.end <= GAP_SECS => {
+            Some(last) if last.mode == s.mode && last.fixed() == s.fixed() && last.by_hand() == s.by_hand() && last.tempting() == s.tempting() && s.start - last.end <= GAP_SECS => {
                 last.end = s.end;
                 for name in s.what {
                     if !last.what.contains(&name) {
@@ -274,13 +319,15 @@ fn merge(spans: Vec<Labeled>) -> Vec<Labeled> {
 
 /// A stretch under 3 minutes, or one with no label, takes the label it interrupts. TEMPTING sites count as
 /// Relax here, so turns between the two are one stretch. Only what a long stay on one is called differs:
-/// unknown, also to what follows it.
+/// unknown, also to what follows it. A page the user fixed is one stretch with its neighbors of the same mode, but
+/// never takes another label.
 fn smooth(spans: Vec<Labeled>) -> Vec<Labeled> {
     // `current` is Some(None) after a TEMPTING site, and None when there is nothing to carry on
     let (mut current, mut last_end): (Option<Option<Mode>>, _) = (None, None);
     let mut out = Vec::new();
     let relaxing = |s: &Labeled| !s.fixed() && (s.tempting() || s.mode == Some(Mode::Relax));
-    for run in merge(spans).chunk_by(|a, b| relaxing(a) && relaxing(b) && b.start - a.end <= GAP_SECS) {
+    let same = |a: &Labeled, b: &Labeled| (a.by_hand() || b.by_hand()) && a.mode == b.mode && !a.fixed() && !b.fixed();
+    for run in merge(spans).chunk_by(|a, b| (relaxing(a) && relaxing(b) || same(a, b)) && b.start - a.end <= GAP_SECS) {
         let (start, end) = (run[0].start, run[run.len() - 1].end);
         if last_end.is_some_and(|last| start - last > GAP_SECS) {
             current = None; // a break or a closed lid: nothing carries across it
@@ -293,6 +340,10 @@ fn smooth(spans: Vec<Labeled>) -> Vec<Labeled> {
             if s.fixed() {
                 if s.source == Some(Source::Declared) {
                     current = Some(s.mode); // a glance at a Private app leaves the label as it was
+                }
+            } else if s.by_hand() {
+                if detour.is_none() {
+                    current = Some(s.mode);
                 }
             } else if let Some(mode) = if unknown { current } else { detour } {
                 if s.mode != mode {
@@ -341,7 +392,7 @@ pub(crate) fn label_day(day: &DayInput) -> Value {
         // a guess from context is still a guess, so it is asked about too
         let guessed = matches!(source, None | Some(Source::Context | Source::Declared));
         let key = span.thing.key();
-        if guessed && !BROWSERS.contains(&key.as_str()) && !day.rules.contains_key(&key) && category(&span.thing).is_none() {
+        if guessed && span.thing.fix.is_none() && !BROWSERS.contains(&key.as_str()) && !day.rules.contains_key(&key) && category(&span.thing).is_none() {
             let seconds = span.end - span.start;
             match unknown.iter_mut().find(|u| u.0 == key) {
                 Some(ask) => ask.3 += seconds,
@@ -372,7 +423,7 @@ mod tests {
     const STEAM: Option<&str> = Some("com.valvesoftware.steam");
 
     fn app(start: i64, end: i64, name: &str, bundle_id: Option<&str>) -> Span {
-        let thing = Thing { app: Some(name.into()), bundle_id: bundle_id.map(Into::into), domain: None };
+        let thing = Thing { app: Some(name.into()), bundle_id: bundle_id.map(Into::into), domain: None, ..Default::default() };
         Span { start: start * MIN, end: end * MIN, thing }
     }
     fn page(start: i64, end: i64, domain: &str) -> Span {
@@ -406,6 +457,95 @@ mod tests {
         assert_eq!(classify(&steam, Some(Study), &rules, true), (Some(Study), Some(Source::Declared)));
         // the gate's Private stays Private whatever is declared
         assert_eq!(classify(&app(0, 1, "Private", None).thing, Some(Study), &rules, true), (Some(Private), Some(Source::Rule)));
+    }
+
+    fn guessed(start: i64, end: i64, domain: &str, guess: Guess) -> Span {
+        let page = page(start, end, domain);
+        Span { thing: Thing { guess: Some(guess), ..page.thing }, ..page }
+    }
+    fn fixed(start: i64, end: i64, domain: &str, mode: Mode) -> Span {
+        let page = page(start, end, domain);
+        Span { thing: Thing { fix: Some(mode), ..page.thing }, ..page }
+    }
+
+    #[test]
+    fn a_fix_then_an_answer_then_the_lists_then_the_guess() {
+        use Mode::*;
+        let none = Rules::new();
+        let github = guessed(0, 1, "github.com", Guess::Is(Study)).thing;
+        assert_eq!(classify(&github, None, &none, false), (Some(Study), Some(Source::Guess)));
+        let learned = Rules::from([("github.com".into(), Work)]);
+        assert_eq!(classify(&github, None, &learned, false), (Some(Work), Some(Source::Learned)));
+        let fixed = Thing { fix: Some(Life), ..github.clone() };
+        assert_eq!(classify(&fixed, None, &learned, false), (Some(Life), Some(Source::Fixed)));
+        assert_eq!(classify(&fixed, Some(Relax), &learned, false), (Some(Relax), Some(Source::Declared)));
+        // a fix beats the built-in list, also for a music site
+        for site in ["canvas.school.edu", "open.spotify.com"] {
+            assert_eq!(classify(&Thing { fix: Some(Life), ..page(0, 1, site).thing }, None, &none, false).0, Some(Life));
+        }
+        // not sure enough: as if nobody had been asked, and a feed stays a feed
+        let unsure = |site| classify(&guessed(0, 1, site, Guess::Unsure).thing, None, &none, false);
+        assert_eq!([unsure("github.com"), unsure("news.example.com"), unsure("reddit.com")], [(None, None), (None, None), (None, Some(Source::Tempting))]);
+        assert_eq!(classify(&guessed(0, 1, "reddit.com", Guess::Is(Study)).thing, None, &none, false).0, Some(Study));
+        // a part of a school's site that the author's own list calls mixed: what was saved with the page decides
+        assert_eq!([unsure("lab.school.edu"), classify(&guessed(0, 1, "lab.school.edu", Guess::Is(Work)).thing, None, &none, false)], [(None, None), (Some(Work), Some(Source::Guess))]);
+    }
+
+    #[test]
+    fn where_the_classifier_may_be_asked() {
+        let open = ["github.com", "www.google.com", "old.reddit.com", "news.example.com", "www.youtube.com"];
+        let clear = ["canvas.school.edu", "www.linkedin.com", "netflix.com", "open.spotify.com", "indeed.com"];
+        assert!(open.iter().all(|site| open_site(site)) && !clear.iter().any(|site| open_site(site)));
+        assert!(mixed_site("old.reddit.com") && !mixed_site("news.example.com") && !mixed_site("canvas.school.edu"));
+    }
+
+    #[test]
+    fn a_guess_is_a_label_and_ends_the_question() {
+        let sure = |start, end| guessed(start, end, "news.example.com", Guess::Is(Mode::Work));
+        let out = label_day(&day(vec![], vec![page(0, 10, "a.edu"), sure(10, 12), page(12, 20, "a.edu"), sure(20, 30)]));
+        assert_eq!(labels(&out), json!([[0, 20, "study", "rule"], [20, 30, "work", "guess"]])); // a short one is a detour
+        assert_eq!(out["unknown"], json!([]));
+        // only the time it was not sure of is asked about
+        let out = label_day(&day(vec![], vec![sure(0, 30), guessed(30, 33, "news.example.com", Guess::Unsure)]));
+        assert_eq!(out["unknown"][0]["seconds"], 3 * MIN);
+        let out = label_day(&day(vec![], vec![sure(0, 30), guessed(30, 32, "news.example.com", Guess::Unsure), fixed(40, 50, "news.example.com", Mode::Life)]));
+        assert_eq!(out["unknown"], json!([]));
+    }
+
+    #[test]
+    fn a_fix_counts_at_once() {
+        use Mode::*;
+        // one minute in front after an hour of Relax: no three minutes for it, and nothing for what comes after
+        let out = label_day(&day(vec![], vec![page(0, 60, "netflix.com"), fixed(60, 61, "github.com", Study), page(61, 62, "netflix.com")]));
+        assert_eq!(labels(&out), json!([[0, 60, "relax", "rule"], [60, 61, "study", "fixed"], [61, 62, "relax", "rule"]]));
+        // with its neighbors it is one stretch: two minutes of each are four
+        let out = label_day(&day(vec![], vec![page(0, 60, "netflix.com"), fixed(60, 62, "github.com", Study), page(62, 64, "a.edu"), page(64, 65, "netflix.com")]));
+        assert_eq!(out["totals"], json!({ "relax": 60 * MIN, "study": 5 * MIN }));
+        // without the fix they were a detour, and so they were if the fix is for something else
+        let out = label_day(&day(vec![], vec![page(0, 60, "netflix.com"), fixed(60, 62, "github.com", Life), page(62, 64, "a.edu"), page(64, 65, "netflix.com")]));
+        assert_eq!(out["totals"], json!({ "relax": 63 * MIN, "life": 2 * MIN }));
+        // unknown time goes on with the label around it, and a long fixed page is such a label
+        let out = label_day(&day(vec![], vec![fixed(0, 10, "github.com", Work), page(10, 20, "docs.google.com")]));
+        assert_eq!(out["totals"], json!({ "work": 20 * MIN }));
+        // what the user declared is stronger still
+        let out = label_day(&DayInput {
+            pages: vec![fixed(0, 10, "github.com", Relax)],
+            declarations: vec![Interval { start: 0, end: 10 * MIN, mode: Some(Work) }],
+            ..Default::default()
+        });
+        assert_eq!(out["totals"], json!({ "work": 10 * MIN }));
+    }
+
+    #[test]
+    fn a_page_as_the_database_has_it() {
+        let read = |fix: &str, guess: &str| -> Thing {
+            let span: Span = serde_json::from_str(&format!(r#"{{"start":0,"end":1,"domain":"a.b","fix":{fix},"guess":{guess}}}"#)).unwrap();
+            span.thing
+        };
+        let plain = page(0, 1, "a.b").thing;
+        assert_eq!(read("null", "null"), plain);
+        assert_eq!(read("\"life\"", "\"unsure\""), Thing { fix: Some(Mode::Life), guess: Some(Guess::Unsure), ..plain.clone() });
+        assert_eq!(read("null", "\"work\""), Thing { guess: Some(Guess::Is(Mode::Work)), ..plain });
     }
 
     #[test]

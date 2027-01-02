@@ -66,7 +66,14 @@
       </section>
 
       <div class="columns">
-        <div class="wide recap"></div>
+        <div class="wide">
+          <div class="recap"></div>
+          <section id="pages" hidden>
+            <h2>Pages today</h2>
+            <p class="quiet">The newest first. Is one wrong? Pick what it was for: it counts at once, and each time this page is open.</p>
+            <ul id="page-list" class="rows"></ul>
+          </section>
+        </div>
         <div class="side">
           <section id="streak" aria-label="Streak">
             <img src="/src/pet/closed.svg" alt="" width="72" height="48" />
@@ -151,7 +158,7 @@
             <p id="audio"></p>
             <p class="quiet">
               The pet labels the day from the apps and sites in front. “Unknown” is time in something it could not
-              place. A wrong label? Answer the pet's question in Day, or change the answer in Settings.
+              place. A wrong label? Pick the right one under “Pages today” in Day, or change an answer in Settings.
             </p>
             <p class="quiet">
               Each app and site is listed with the time it was in front, checked every 5 seconds: its name and the
@@ -194,8 +201,16 @@
             <details>
               <summary><h2>What the pet has learned</h2> <span id="learned-count" class="quiet"></span></summary>
               <ul id="learned" class="rows"></ul>
-              <p class="quiet">Your answers about apps and sites. Forget one and the pet may ask again.</p>
+              <p class="quiet">
+                Your answers about apps and sites. Forget one and the pet may ask again. Private takes the name off what
+                is recorded, but not off the copies that updates leave in Pet Agent's data folder (“pet.db.v6”, for
+                example).
+              </p>
+              <h3>Pages you labeled</h3>
+              <ul id="fixes" class="rows"></ul>
+              <p class="quiet">Kept on this Mac with the names of the pages open just before, to train your classifier with later.</p>
             </details>
+            <p id="model" class="quiet"></p>
           </section>
           <section>
             <h2>Permissions</h2>

@@ -11,7 +11,8 @@ export type Card = {
   late: boolean; // sub is about something overdue
   rows: [name: string, due: string, late: boolean][];
   buttons: { answer: string; text: string }[]; // the first is the main one, except on a page label
-  key: string; // on a page label: the app or site it asks about
+  key: string; // on a page label: the app or site it asks about; empty if it is about one page
+  guess: string | null; // on a label for one page: the answer to outline
 };
 
 /** Rust stores the answer and does what the button says; only a card that still waits is answered. */

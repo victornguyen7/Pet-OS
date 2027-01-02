@@ -122,7 +122,8 @@ Buttons are 36 high, mode labels 40, with 8 between them, and their ends are rou
 - **Light:** warm for tasks left, due soon and a drift; calm for a question. With a card waiting the strip is warm.
 - **Tasks left** shows three tasks at most, then "+4 more" with how many of those are overdue; the words beside the camera count them all. What is due today comes first, then what is overdue, the newest first: "Overdue: yesterday at 5:00 PM", and "Overdue: was due yesterday at 5:00 PM" under a large title, without a time left. At 8 PM its second button is "Remind me later".
 - **A drift without a task to go back to** has only "I'm on a break", as a second button.
-- **Until step 3b** the page label asks about a whole app or site: "What is this site for?", then "I'll remember your answer for the whole site.", and no guess.
+- **A page label about a whole app or site** asks "What is this site for?", then "I'll remember your answer for the whole site.", and has no guess.
+- **The day's random page** has no guess either: "What was this page for?", then the site and the day, "GitHub, yesterday".
 
 **Not drawn yet:** the glance, headphones, looking away, and what a trouble state looks like. They follow the rules above.
 
@@ -137,18 +138,20 @@ Buttons are 36 high, mode labels 40, with 8 between them, and their ends are rou
 | "4h 30m of study and work", the bar of modes and its key | Streak, with the pet |
 | Timeline of the day | Left to do |
 | Apps and sites, in two columns | Pages to label |
+| Pages today | |
 
 Above both columns: the date with "Right now I'm ...", then, only when there is one, "On a break" with "End the break", and "Waiting for you": every card with its buttons, the amber dot of the notch beside the title.
 
 - **Timeline:** a lane for each mode of the day, with its name on the left, so it can be read without the colors. It starts at the whole hour before the first stretch and ends at the one after the last, also past midnight; seven hours at most are written below it. No app or site is named in it.
 - **Left to do:** five tasks in the order of the "Tasks left" card, then undated ones, then "+4 more". A click shows the task in Tasks, where it is ticked. Tasks that are gone from their source are only in Tasks.
+- **Pages today:** the newest first, five and then "+12 more". Each has its name, then its site, its time and its mode in words ("Study, a guess", "Life, you said"), and the four modes as buttons. The one it has now looks picked; one click changes it.
 - **A day without anything** shows "0m" and one sentence, without an empty timeline.
 
 | View | Left, 720 | Right, 380 |
 | --- | --- | --- |
 | Tasks | Quick add, then the list, Today or All | Today's schedule |
 | Wrap up | The heatmap, then the picked day with Day's own parts | How it is counted, and sound |
-| Settings | Imports, courses, what the pet has learned, permissions | Starting, streak, focus keeper, sounds, pet |
+| Settings | Imports, courses, what the pet has learned (answers, pages you labeled, whether the classifier is in use), permissions | Starting, streak, focus keeper, sounds, pet |
 
 - **Size:** at least 560 × 420. When the two columns do not fit, also because the text is larger, the right one goes below the left; the schedule goes above the tasks. Wider than 1180, the content stays as wide and in the middle.
 - **One thing scrolls:** the open view, as a whole. The views' names stay.

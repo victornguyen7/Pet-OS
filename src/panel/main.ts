@@ -505,19 +505,111 @@ function showLearned(rules: Rule[]) {
     return li;
   });
   redraw($("learned"), rows.length ? rows : [el("li", "Nothing yet.", "empty")]);
-  $("learned-count").textContent = plural(rules.length, "answer");
+  learnedCount = plural(rules.length, "answer");
+  showCount();
 }
+
+// L-2: the user's word about single pages. Mirrors all_fixes() in src-tauri/src/modes.rs
+type Fix = { id: number; title: string; site: string; mode: string };
+let [learnedCount, fixCount] = ["", ""];
+const showCount = () => ($("learned-count").textContent = [learnedCount, fixCount].filter(Boolean).join(", "));
+function showFixes(fixes: Fix[]) {
+  fill("fixes", fixes, () =>
+    fixes.length
+      ? fixes.map((f) => {
+          const li = el("li");
+          const name = f.title || f.site;
+          const forget = keyed(String(f.id), "Forget", () =>
+            run(async () => {
+              showFixes(await invoke<Fix[]>("fixes", { forget: f.id }));
+              await reload();
+            }),
+          );
+          forget.setAttribute("aria-label", `Forget: ${name} is ${capital(f.mode)}`);
+          li.append(el("span", `${name}: ${capital(f.mode)}`), forget);
+          return li;
+        })
+      : [el("li", "Nothing yet.", "empty")],
+  );
+  fixCount = fixes.length ? plural(fixes.length, "page") : "";
+  showCount();
+}
+
+// L-1: today's pages, each with the four modes, so a wrong label is one click. Mirrors Page in src-tauri/src/modes.rs
+type Page = { id: number; title: string; site: string; mode: string | null; source: string | null; seconds: number };
+const PAGES_SHOWN = 5;
+let allPages = false;
+/** Where a page's label comes from: with the mode's name beside it, for everyone who cannot see which button is lit. */
+const because = (p: Page) =>
+  !p.mode ? "Unknown" : `${capital(p.mode)}${p.source === "fixed" ? ", you said" : p.source === "guess" ? ", a guess" : ""}`;
+async function loadPages() {
+  const [all, fixes] = await Promise.all([invoke<Page[]>("pages_today"), invoke<Fix[]>("fixes")]);
+  showFixes(fixes);
+  $("pages").hidden = !all.length;
+  const few = allPages ? all : all.slice(0, PAGES_SHOWN);
+  const shown = few.map((p) => ({ ...p, seconds: 60 * Math.floor(p.seconds / 60) })); // so the list is not drawn again each time
+  fill("page-list", [shown, all.length], () => {
+    const rows = shown.map((p) => {
+      const li = el("li");
+      const name = p.title || p.site;
+      const buttons = el("span", "", "row");
+      for (const mode of MODES.slice(0, 4)) {
+        const b = keyed(`${p.id}:${mode}`, capital(mode), () =>
+          run(async () => {
+            await invoke("fix_page", { span: p.id, mode });
+            await loadPages();
+            await reload(); // the rest of the day follows
+          }),
+        );
+        b.ariaPressed = String(p.mode === mode);
+        b.setAttribute("aria-label", `${capital(mode)}: ${name}`);
+        buttons.append(b);
+      }
+      const text = el("div", "", "what");
+      text.append(el("p", name), el("p", `${p.site} · ${duration(p.seconds / 60)} · ${because(p)}`, "quiet"));
+      li.append(text, buttons);
+      return li;
+    });
+    if (all.length > PAGES_SHOWN) {
+      const li = el("li");
+      li.append(
+        keyed("more", allPages ? "Show fewer" : `+${all.length - PAGES_SHOWN} more`, () => {
+          allPages = !allPages;
+          run(loadPages);
+        }),
+      );
+      rows.push(li);
+    }
+    return rows;
+  });
+}
+run(async () => {
+  $("model").textContent = `Guesses about pages. ${await invoke<string>("model_status")}`;
+});
+
 async function loadAsks() {
   showLearned(await invoke<Rule[]>("learned")); // a card may have been answered
   const { unknown } = await invoke<{ unknown: { key: string; name: string; seconds: number }[] }>("modes_day");
   // and the questions of an earlier day that still wait in the notch, each app or site once
   const asks: { key: string; name: string; seconds?: number }[] = [
     ...unknown,
-    ...pages.filter((c) => !unknown.some((u) => u.key === c.key)).map((c) => ({ key: c.key, name: c.title })),
+    ...pages.filter((c) => c.key && !unknown.some((u) => u.key === c.key)).map((c) => ({ key: c.key, name: c.title })),
   ];
-  $("ask").hidden = !asks.length;
-  fill("ask-list", asks, () =>
-    asks.map((u) => {
+  const single = pages.filter((c) => !c.key); // about one page, so never Private: that is for a whole site
+  $("ask").hidden = !asks.length && !single.length;
+  fill("ask-list", [asks, single], () => [
+    ...single.map((c) => {
+      const li = el("li");
+      const buttons = el("span", "", "row");
+      for (const { answer, text } of c.buttons) {
+        const b = keyed(`${c.id}:${answer}`, text, () => run(() => answerCard(c, answer).finally(reload)), answer === c.guess ? "guess" : "");
+        b.setAttribute("aria-label", `${text}: ${c.title}`);
+        buttons.append(b);
+      }
+      li.append(el("span", c.title), el("p", c.sub, "quiet"), buttons);
+      return li;
+    }),
+    ...asks.map((u) => {
       const li = el("li");
       const buttons = el("span", "", "row");
       for (const mode of MODES) {
@@ -534,7 +626,7 @@ async function loadAsks() {
       li.append(el("span", u.seconds === undefined ? u.name : `${u.name} · ${duration(u.seconds / 60)} today`), buttons);
       return li;
     }),
-  );
+  ]);
 }
 
 // the focus keeper's settings (keeper in src-tauri/src/modes.rs)
@@ -725,6 +817,7 @@ async function loadDay(streak: StreakState) {
 
   await loadCards();
   await loadAsks();
+  await loadPages();
 }
 
 // "I'm on a break" on a drift card (break_until in src-tauri/src/rules/pet.rs)

@@ -154,7 +154,8 @@ Windows call **commands**; the core sends **events**. Study Pet's commands stay,
 | `cards` | Every card that waits, for the app window (built in step 3.3) |
 | `end_break` | "End the break", in the app window and the menu bar icon's menu (built in step 3.4) |
 | `open_app` | A click on the notch: brings the most urgent card back, or opens the app if none waits (steps 3.2 and 3.3) |
-| `fix_page(span, mode)`, `fixes(delete)` | Learning (L-1, L-2) |
+| `pages_today`, `fix_page(span, mode)`, `fixes(forget)` | Learning (L-1, L-2), built in step 3b |
+| `model_status` | One sentence for Settings: whether a model is in use, and if not, why (built in step 3b) |
 | `stay_on(set)` | The off switch (A-5) |
 
 | Event | Carries | Status |
@@ -196,15 +197,26 @@ The gate comes before storage, so a Private name is never written and then remov
 6. The classifier, when at least 60% sure
 7. Unknown
 
+The author's own sites stand in the model file and act as lists, one step above 5: the longest name wins, and "mixed" sends the page to the classifier.
+
+**The keeper gets the same answer, handed in with the page.** So a page guessed or fixed as Study or Work earns time, one that is Relax is drift, and Reddit is drift until the page is known. One difference: a guess of Relax under 85% (`VERY_SURE`) reaches the keeper as "unsure". `page_signals` in `modes.rs` does this, the only way a guess gets there; labels, totals and the streak stay at the model's 60%. The keeper, the streak and the privacy gate never ask the model. YouTube's home page, feeds and Shorts stay drift, whatever the fix says.
+
+**A fix needs no 3 minutes:** the page keeps its mode however short it was. With neighbors of the same mode it is one stretch; a short fixed page in something else leaves the label around it as it was.
+
 ### 2. The classifier
 
 - **File:** `training/` exports words, weights and cutoff as `model.json`. It goes in the app's data folder with owner-only access, and never in the code or the download, because it holds words from page titles. It also holds the author's own mixed, Life and Study sites from `data/sites.json`.
 - **No file, or a broken one:** the app runs on rules, and the rest is "unknown".
-- **When:** once, when a page on a mixed or unknown site is stored or its title changes. Never on every sample.
+- **When:** once, when a page on a mixed or unknown site is stored or its title changes. Never on every sample, and not on a site the user has answered for. About 0.5 ms for each page in a debug build, with the database.
+- **The file is read once, at the start:** version 1, 30 MB at most. Its fields are described in `training/export_json.py`. Settings says in words why a file is not used; neither it nor the log ever quotes the file.
 - **Input:** site, title, and the titles from the 10 minutes before, prepared as in training.
-- **The guess is saved with the page,** with how sure it was. A later model then does not rewrite old days and their streak.
+- **The guess is saved with the page,** with how sure it was and how sure it had to be then (`least`), so a later model with another cutoff does not rewrite old days and their streak. A site from the author's own lists is saved in the same way, without `sure`. So a model file that appears, changes or goes changes no page noted before.
+- **How sure it is must be a number.** If a broken file gives none, the page has no guess. Only a plain file of at most 30 MB is read, never a pipe.
+- **White space in a title is made one space** before the page is stored. The features do not see the difference, and a line break can then only mean the next name in `near`.
+- **When a title changes,** the stretch takes the new one, as before, unless the user labeled the old or the new title: then a new stretch starts, so a fix neither loses its time nor gets another page's. A page whose title differs from a labeled one only by a counter of up to three digits in front, "(3) " or "(99+) ", is stored under the labeled title; the classifier still gets the title as it came. **What remains:** other changing titles, such as a timer or a renamed document, are new pages with a guess of their own, and stretches noted before the fix under another counter stay as they were. Changing titles add one stretch, not one for each change. Only a title that goes back and forth between a labeled and another one adds a stretch each time.
+- **The names before a page** are the last three apps and pages that came to the front in those 10 minutes, each for over 5 seconds, without Chrome itself. A Private app is the word "Private", as in training.
 - **The rules stay pure.** The core asks the classifier and passes the guess in.
-- **Check:** Rust must give the same answer as Python on every labeled visit, with confidence within 0.0001. That is the limit `export_onnx.py` already uses.
+- **Check:** Rust must give the same answer as Python on every labeled visit, with confidence within 0.0001. That is the limit `export_onnx.py` already uses. `training/export_json.py` writes what Python answers to `data/model-check.json`; `cargo test -- --ignored same_answers` compares, and prints counts only. The only letters read differently are ones that Python's older Unicode table does not have.
 
 ### 3. A card
 
@@ -235,7 +247,10 @@ stateDiagram-v2
 - **Drift and "welcome back" are not stored.** They are about this moment, and after a restart the keeper starts from off. They are in `rules/pet.rs`.
 - **"Back to ..."** keeps the pet quiet until the drift is 2 minutes longer. Then it speaks again: from the notch before 5 minutes of drift, in the middle for a minute from then on. The site block at 10 minutes does not wait for it.
 - **"I'm on a break"** turns the keeper off. It comes back on by its own rule, after 5 minutes of Study or Work, and that ends the break; so does midnight. The end of the day is kept in `setting` (`break_until`), so the break holds over a restart. The menu bar icon's menu says "On a break: no nudges until you study or work again", with "End the break" below it, and Day says the same. Ending it does not turn the keeper on; that is still its own rule.
-- **Step 3b** adds the card about one page, with the guess, at `page_card` in `rules/cards.rs`. Until then a page label is about a whole app or site.
+- **A page label is about one page** on a mixed site, when the classifier was not sure of it for 3 minutes of the day. The best guess is outlined and in words. The answer is a fix, never a rule for the site, and Private is not offered. On a site without a rule the card asks about the whole site, as before.
+- **One random page a day** is the test for L-4. It is one of yesterday's pages that the classifier was asked about, sure or not, each with the same chance, and it takes the first of the three places. The card shows no guess, because that would pull the answer toward it. The answer is a fix with `test` = 1. Only the first answer about a page can be the test. A page that is fixed already is not chosen, and one fixed in Day while its card waits takes the card away and is no test: the guess was in view. So the test has fewer of the mistakes the user notices; L-4 must not read it as the share of right guesses without counting the other fixes too. **What remains:** Day shows the guess under "Pages today" if the same page is open again while its test card waits.
+- **One page waits on one card** (`one_card_a_page`): a page that waits is not asked about again, and if a stretch takes the title of a page that waits, the test stays, else the older card.
+- **A card about a page** holds only the number of a stretch, `span:12` or `test:12`, never a title. It goes when the page is fixed, when its site is answered for, or when its site becomes Private.
 - **Start** opens the task's address only if it is `https`, because the address comes from a feed. With no address, it opens the task in the app.
 
 ### 4. A feed sync
@@ -293,9 +308,9 @@ Solid lines are real foreign keys. Dotted ones are matched by value.
 | --- | --- |
 | `mode_declaration`, `app_rule` | Accept `life`. SQLite cannot edit a `CHECK`, so each table is rebuilt and its rows copied |
 | `task` | Add `url` |
-| `activity_span` | Add `guess` and `sure`, from the classifier |
+| `activity_span` | Add `guess`, `sure` and `least`, from the classifier (step 7), and an index by start, as for `app_span`, and by page |
 | `card` | New; `opened_at` is added in step 6 |
-| `mode_fix` | New |
+| `mode_fix` | New, in step 7 |
 | `preset` | Dropped |
 
 ```sql
@@ -303,7 +318,7 @@ CREATE TABLE card (
     id INTEGER PRIMARY KEY,
     key TEXT NOT NULL UNIQUE,   -- 'due:42:2026-12-31': one card per reason
     kind TEXT NOT NULL CHECK (kind IN ('tasks', 'due', 'submitted', 'page')),
-    about TEXT,                 -- a task's id, or the key of an app or site; from 3b on also a page
+    about TEXT,                 -- a task's id, the key of an app or site, or 'span:12' or 'test:12' for a page
     show_at TEXT NOT NULL,      -- moved by "Remind me later"
     answer TEXT,                -- NULL while it waits
     closed_at TEXT,             -- answered, or its reason is gone
@@ -316,13 +331,20 @@ CREATE TABLE mode_fix (
     near TEXT NOT NULL,         -- titles from the 10 minutes before, as the classifier reads them
     mode TEXT NOT NULL CHECK (mode IN ('study', 'work', 'relax', 'life')),
     fixed_at TEXT NOT NULL,
+    test INTEGER NOT NULL DEFAULT 0, -- 1: about the day's random page, kept out of training (L-4)
     UNIQUE (domain, title)      -- the newest fix wins
 );
 ```
 
 A change to the built-in lists needs its own numbered step, which removes the `day_total` rows of the days it touches; step 5 does this for the lists of step 3.1.
 
-A fix or a new app rule empties `day_total`, so finished days are counted again. Study Pet already does this for rules.
+**Which finished days are counted again:**
+
+- **A new answer about an app or site:** all of them, as in Study Pet.
+- **A fix, or one taken back:** only the days on which that page was open, past ones too.
+- **A model file that appears, changes or goes, and step 7 itself:** none.
+
+**When a site becomes Private,** its pages and their fixes are deleted, and its lines go from `near` of the other fixes. An app that becomes Private is only "Private" there. `PRAGMA secure_delete` overwrites what is deleted from then on. Not cleaned: the copies from before an update (`pet.db.v3` and so on), and what an older version had deleted in the same file.
 
 **Moving the history:** Pet Agent copies Study Pet's file and runs the same numbered steps on it, so there is no separate import code. Saved feed entries are cleared from the copy, because their secrets are in Study Pet's Keychain entries. Pet Agent's own `mode_fix` rows are put back afterwards. Saved day totals are removed only for days with a site whose built-in label changed.
 
@@ -337,7 +359,7 @@ A fix or a new app rule empties `day_total`, so finished days are counted again.
 | A download fails or hangs | That source's error and last good sync | The fetcher is ended and run once more; after that the next sync tries again |
 | Chrome or the extension is closed | Apps are still noted, pages are not | The extension tries again every 30 s |
 | No Accessibility permission | Settings explains it | Password fields outside Chrome are not detected |
-| No model file | More time is "unknown" | The rules decide alone |
+| No model file, or one that is damaged, too big or of another version | More time is "unknown"; Settings says why | The rules decide alone |
 | The notch window breaks after a macOS update | The icon still opens the app | Only `notch.rs` needs fixing |
 | A database upgrade fails | The app says so and stops upgrading | The transaction is undone; a copy is made before each upgrade |
 
@@ -355,7 +377,7 @@ A fix or a new app rule empties `day_total`, so finished days are counted again.
 | Rules, cards included | Unit tests beside the code, with a made-up clock |
 | Database steps | Upgrade a version 3 file with made-up rows, and compare the rows after |
 | Fetcher | Study Pet's sample feeds and its process test |
-| Classifier | Same answers as Python on the labeled visits; run locally, since the labels are private |
+| Classifier | Unit tests with a small made-up model. Same answers as Python on the labeled visits; run locally, since the labels are private |
 | The hours of the timeline | `npm test`: one minute, a full day, past midnight, both clock changes |
 | Where the pet's windows go, and what it shows | Unit tests with made-up screens, in `notch.rs` and `rules/pet.rs` |
 | Notch: keyboard, Spaces, full screen | By hand, with the step 0 list. The screen-control tool could not click an app like this |
@@ -382,7 +404,7 @@ These need a change in the spec or the code, or a check before building on them.
 | 1 | The app's site lists and the labeling rules disagree: LinkedIn is Work in Study Pet but always Life in `labeling.md`. `training/` also has mixed and Life lists the app lacks | **Decided:** the labeling rules win. Move the general lists into `rules/labels.rs` in step 3, with Life; the author's own sites come with `model.json` in step 3b |
 | 2 | The spec says the notch panel uses `objc2`; the version that passed uses `tauri-nspanel` on top of it | Keep `tauri-nspanel`. It relies on a private macOS call, so retest after each macOS update |
 | 3 | The spec did not say where the classifier's guess is kept | **Decided:** save it with the page, as above |
-| 4 | A fix matches the exact title. Titles with a changing number, such as "(3) Inbox", will not match again | Start simple; strip leading counters if it happens often |
+| 4 | A fix matches the exact title. Titles with a changing number, such as "(3) Inbox", will not match again | **Decided:** a counter in front is ignored when a fix is looked up; see "The classifier" |
 
 **To check early**
 

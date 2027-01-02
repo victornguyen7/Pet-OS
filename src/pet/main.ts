@@ -76,6 +76,7 @@ function fill(card: Card) {
     ...card.buttons.map(({ answer, text }) => {
       const button = document.createElement("button");
       button.textContent = text;
+      button.classList.toggle("guess", answer === card.guess); // #sub says it in words
       button.setAttribute("aria-describedby", "title"); // "Yes" alone does not say to what
       button.onclick = () => {
         buttons.inert = true; // the card goes when Rust has stored the answer

@@ -1,4 +1,9 @@
 /data/
+
+# the classifier and its check hold words from page titles; dev builds read model.json in the project folder
+model.json
+model-check.json
+
 .venv/
 __pycache__/
 

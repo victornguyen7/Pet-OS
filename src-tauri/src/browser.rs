@@ -10,7 +10,9 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
+use crate::classifier::Model;
 use crate::db::{lock, setting, Db};
+use crate::modes::{fixed_title, guess_page};
 use crate::wake::{just_slept, slept_at};
 
 // ---- Pages from the Chrome extension (C-1): address, title and time, for pages the user allowed ----
@@ -167,37 +169,45 @@ fn clean(url: &str) -> Option<(String, String)> {
     Some((url.host_str()?.to_string(), url.into()))
 }
 
-/// Adds one sample at `now` (epoch seconds): the open span grows, or a new one starts where it ended.
+/// Adds one sample at `now` (epoch seconds): the open span grows, or a new one starts where it ended. The classifier
+/// is asked when a page is new or its title has changed, and its guess is saved with the page. A span keeps only its
+/// last title, but one the user has labeled keeps its own, and its time: the next title starts a new span.
 /// False when the address is not a web page.
-pub(crate) fn record_page(conn: &Connection, url: &str, title: &str, now: i64) -> rusqlite::Result<bool> {
+pub(crate) fn record_page(conn: &Connection, model: Option<&Model>, url: &str, title: &str, now: i64) -> rusqlite::Result<bool> {
     let Some((domain, url)) = clean(url) else { return Ok(false) };
     // PR-1: a site the user made Private is not kept, whatever the extension was told
     if crate::modes::is_private(conn, &domain)? {
         return Ok(false);
     }
+    // white space is made one space, which the classifier reads the same: NEAR_JOIN in modes.rs has a line break
     let title: String = title.chars().take(300).collect();
-    let last: Option<(i64, String, i64)> = conn
-        .query_row("SELECT id, url, unixepoch(ended_at) FROM activity_span ORDER BY id DESC LIMIT 1", [], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    let title = title.split(crate::classifier::space).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
+    // kept under the title the user labeled, if only a counter in front differs
+    let fixed = fixed_title(conn, &domain, &title)?;
+    let kept = fixed.as_ref().unwrap_or(&title);
+    let last: Option<(i64, String, String, i64, i64)> = conn
+        .query_row("SELECT id, url, title, unixepoch(started_at), unixepoch(ended_at) FROM activity_span ORDER BY id DESC LIMIT 1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })
         .optional()?;
-    let insert = "INSERT INTO activity_span (started_at, ended_at, domain, url, title)
-                  VALUES (strftime('%Y-%m-%dT%H:%M:%SZ', ?1, 'unixepoch'), strftime('%Y-%m-%dT%H:%M:%SZ', ?2, 'unixepoch'), ?3, ?4, ?5)";
-    match last {
-        Some((id, last_url, ended)) if now - ended <= GAP_SECS => {
-            if last_url == url {
-                conn.execute(
-                    "UPDATE activity_span SET ended_at = strftime('%Y-%m-%dT%H:%M:%SZ', ?1, 'unixepoch'), title = ?2 WHERE id = ?3",
-                    (now, title, id),
-                )?;
-            } else {
-                conn.execute(insert, (ended, now, domain, url, title))?;
+    let last = last.filter(|(.., ended)| now - ended <= GAP_SECS);
+    if let Some((id, last_url, last_title, started, _)) = &last {
+        if *last_url == url && (last_title == kept || fixed.is_none() && fixed_title(conn, &domain, last_title)?.is_none()) {
+            conn.execute("UPDATE activity_span SET ended_at = strftime('%Y-%m-%dT%H:%M:%SZ', ?1, 'unixepoch') WHERE id = ?2", (now, id))?;
+            if last_title != kept {
+                let (guess, sure, least) = guess_page(conn, model, &domain, &title, *started)?;
+                conn.execute("UPDATE activity_span SET title = ?1, guess = ?2, sure = ?3, least = ?4 WHERE id = ?5", (kept, guess, sure, least, id))?;
             }
-        }
-        _ => {
-            conn.execute(insert, (now, now, domain, url, title))?;
+            return Ok(true);
         }
     }
+    let started = last.map_or(now, |(.., ended)| ended);
+    let (guess, sure, least) = guess_page(conn, model, &domain, &title, started)?;
+    conn.execute(
+        "INSERT INTO activity_span (started_at, ended_at, domain, url, title, guess, sure, least)
+         VALUES (strftime('%Y-%m-%dT%H:%M:%SZ', ?1, 'unixepoch'), strftime('%Y-%m-%dT%H:%M:%SZ', ?2, 'unixepoch'), ?3, ?4, ?5, ?6, ?7, ?8)",
+        (started, now, &domain, url, kept, guess, sure, least),
+    )?;
     Ok(true)
 }
 
@@ -247,7 +257,7 @@ fn serve(app: &AppHandle, mut stream: UnixStream) {
             return;
         }
         let (Some(url), Some(title)) = (message["url"].as_str(), message["title"].as_str()) else { return };
-        let saved = record_page(&lock(&app.state::<Db>().0), url, title, now);
+        let saved = record_page(&lock(&app.state::<Db>().0), crate::classifier::model(), url, title, now);
         if let (Ok(true), Some((domain, url))) = (&saved, clean(url)) {
             *lock(&FRONT_PAGE) = Some((now, domain, url));
         }

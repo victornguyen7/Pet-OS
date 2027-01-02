@@ -183,7 +183,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn app(name: &str, bundle_id: Option<&str>) -> Thing {
-        Thing { app: Some(name.into()), bundle_id: bundle_id.map(Into::into), domain: None }
+        Thing { app: Some(name.into()), bundle_id: bundle_id.map(Into::into), ..Default::default() }
     }
     fn page(domain: &str) -> Thing {
         Thing { domain: Some(domain.into()), ..Default::default() }
@@ -207,6 +207,19 @@ mod tests {
         // the user's own answer decides, both ways
         assert!(!is_drift(&page("reddit.com"), None, &Rules::from([("reddit.com".into(), Mode::Study)])));
         assert!(is_drift(&preview, None, &Rules::from([("com.apple.preview".into(), Mode::Relax)])));
+    }
+
+    #[test]
+    fn what_is_known_about_a_page_decides_on_reddit_too() {
+        use super::super::labels::Guess;
+        let none = Rules::new();
+        let with = |site: &str, fix, guess| is_drift(&Thing { fix, guess, ..page(site) }, Some("https://www.reddit.com/r/all"), &none);
+        assert!(!with("www.reddit.com", Some(Mode::Study), None) && !with("www.reddit.com", None, Some(Guess::Is(Mode::Work))));
+        assert!(with("www.reddit.com", None, Some(Guess::Unsure)) && with("www.reddit.com", Some(Mode::Relax), Some(Guess::Is(Mode::Study))));
+        // elsewhere: a page that is Relax is drift, and one nobody is sure of is left alone
+        assert!(with("github.com", None, Some(Guess::Is(Mode::Relax))) && !with("github.com", None, Some(Guess::Unsure)));
+        // a feed stays one
+        assert!(is_drift(&Thing { fix: Some(Mode::Study), ..page("www.youtube.com") }, Some("https://www.youtube.com/"), &none));
     }
 
     #[test]

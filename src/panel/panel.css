@@ -517,6 +517,7 @@ kbd {
 
 #waiting-list .row {
   max-width: 100%;
+  justify-content: flex-end;
 }
 
 #waiting-list button {
@@ -609,9 +610,28 @@ progress::-webkit-progress-value {
   margin-top: 0.4rem;
 }
 
-#ask-list button {
+#ask-list .row button {
   flex: 1 0 auto;
   padding-inline: 0.5rem;
+}
+
+#page-list .what {
+  flex: 1 1 16rem;
+}
+
+#page-list .row {
+  gap: 0.25rem;
+}
+
+#page-list .row button {
+  padding-inline: 0.875rem;
+}
+
+/* the pet's best guess, and the mode a page has now; the words beside them say the same */
+#ask-list .guess,
+#page-list [aria-pressed="true"] {
+  background: var(--picked);
+  box-shadow: inset 0 0 0 1px #ffffff8c;
 }
 
 /* ---- Tasks ---- */
@@ -765,6 +785,11 @@ summary h2 {
 
 details p {
   margin-top: 0.75rem;
+}
+
+details h3 {
+  margin-top: 1.25rem;
+  font-size: 0.875rem;
 }
 
 .feed {

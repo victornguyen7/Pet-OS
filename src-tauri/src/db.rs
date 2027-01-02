@@ -116,7 +116,7 @@ fn init_to(conn: &Connection, steps: &[&str]) -> rusqlite::Result<()> {
 }
 
 /// What turns each version of the database into the next. Add to the end; never change one that has shipped.
-const STEPS: [&str; 6] = [
+const STEPS: [&str; 7] = [
     "ALTER TABLE session ADD COLUMN label TEXT",
     "ALTER TABLE session ADD COLUMN task_id INTEGER REFERENCES task(id) ON DELETE SET NULL",
     // set when the user deletes an imported task: the row stays, so the next sync cannot bring it back
@@ -162,6 +162,24 @@ const STEPS: [&str; 6] = [
         SELECT date(started_at, 'localtime') FROM activity_span JOIN changed ON '.' || domain LIKE '%.' || site)",
     // when the card first opened by itself: it does so once, and sits in the notch from then on, also after a restart
     "ALTER TABLE card ADD COLUMN opened_at TEXT",
+    // the classifier's answer about a page, saved with it, so neither a new model file nor none at all changes a past
+    // day; and the user's fixes. No saved day total changes here: no old page has a guess
+    "ALTER TABLE activity_span ADD COLUMN guess TEXT CHECK (guess IN ('study', 'work', 'relax', 'life')); -- NULL: not asked
+    ALTER TABLE activity_span ADD COLUMN sure REAL;  -- from 0 to 1; NULL with a guess: from the author's own site lists
+    ALTER TABLE activity_span ADD COLUMN least REAL; -- how sure the model had to be then; below it the page is unknown
+    CREATE TABLE mode_fix (
+        id INTEGER PRIMARY KEY,
+        domain TEXT NOT NULL,
+        title TEXT NOT NULL,
+        near TEXT NOT NULL,         -- what was open in the 10 minutes before, as the classifier reads it
+        mode TEXT NOT NULL CHECK (mode IN ('study', 'work', 'relax', 'life')),
+        fixed_at TEXT NOT NULL,
+        test INTEGER NOT NULL DEFAULT 0, -- 1: about the day's random page, so kept out of training (L-4)
+        UNIQUE (domain, title)      -- the newest fix wins
+    );
+    CREATE INDEX activity_span_start ON activity_span (started_at); -- for the 10 minutes before a page
+    CREATE INDEX app_span_start ON app_span (started_at);
+    CREATE INDEX activity_span_page ON activity_span (domain, title) -- for a page's other stretches",
 ];
 
 fn version(conn: &Connection) -> rusqlite::Result<i64> {
@@ -176,6 +194,7 @@ const NEWER: &str = "pet.db was made by a newer Pet Agent";
 pub(crate) fn open(path: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
     let existed = path.exists();
     let conn = Connection::open(path)?;
+    conn.execute_batch("PRAGMA secure_delete = ON")?; // a deleted name must not stay in the file's free space
     let version = version(&conn)?;
     if version > STEPS.len() as i64 {
         return Err(NEWER.into());
@@ -344,12 +363,12 @@ mod tests {
             ).unwrap();
             old.execute("INSERT INTO day_total VALUES (?1, 60, 1800)", [day(i)]).unwrap();
         }
-        let keep = |rows: Vec<String>| rows.into_iter().filter(|r| !r.starts_with("day_total") && !r.starts_with("task [")).collect::<Vec<_>>();
+        let keep = |rows: Vec<String>| rows.into_iter().filter(|r| !r.starts_with("day_total") && !r.starts_with("task [")).map(|r| r.replace(", Null, Null, Null]", "]")).collect::<Vec<_>>();
         let before = keep(rows(&old));
         drop(old);
 
         let conn = open(&file).unwrap();
-        assert!(version(&conn).unwrap() == 6 && dir.join("pet.db.v4").exists());
+        assert!(version(&conn).unwrap() == 7 && dir.join("pet.db.v4").exists());
         assert_eq!(keep(rows(&conn)), before);
         let fresh = Connection::open_in_memory().unwrap();
         init_db(&fresh).unwrap();
@@ -383,9 +402,13 @@ mod tests {
 
         std::fs::write(&copy, "left half written").unwrap(); // replaced by a whole one
         let conn = open(&file).unwrap();
-        // every row as it was; a task has one more column
-        let after: Vec<String> = before.iter().map(|r| if r.starts_with("task [") { r.replace(']', ", Null]") } else { r.clone() }).collect();
-        assert_eq!((rows(&conn), has_preset(&conn), version(&conn).unwrap()), (after.clone(), false, 6));
+        // every row as it was; a task has one more column, a page three
+        let after: Vec<String> = before.iter().map(|r| match r.split_once(' ').unwrap().0 {
+            "task" => r.replace(']', ", Null]"),
+            "activity_span" => r.replace(']', ", Null, Null, Null]"),
+            _ => r.clone(),
+        }).collect();
+        assert_eq!((rows(&conn), has_preset(&conn), version(&conn).unwrap()), (after.clone(), false, 7));
         let fresh = Connection::open_in_memory().unwrap();
         init_db(&fresh).unwrap();
         assert_eq!(schema(&conn), schema(&fresh));
@@ -396,7 +419,7 @@ mod tests {
         // up to date: opened again with no new copy, and the same for a new file
         std::fs::remove_file(&copy).unwrap();
         assert_eq!(rows(&open(&file).unwrap()), after);
-        assert_eq!(version(&open(&dir.join("new.db")).unwrap()).unwrap(), 6);
+        assert_eq!(version(&open(&dir.join("new.db")).unwrap()).unwrap(), 7);
         let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name()).collect();
         names.sort();
         assert_eq!(names, ["new.db", "pet.db"]);
@@ -409,6 +432,31 @@ mod tests {
         assert!(version(&old).unwrap() == 3 && has_preset(&old));
         drop(old);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn every_older_version_learns_about_guesses_and_no_day_total_goes() {
+        let fresh = Connection::open_in_memory().unwrap();
+        init_db(&fresh).unwrap();
+        for from in [4, 5, 6] {
+            let conn = Connection::open_in_memory().unwrap();
+            init_to(&conn, &STEPS[..from]).unwrap();
+            conn.execute_batch(
+                "INSERT INTO activity_span (started_at, ended_at, domain, url, title) VALUES
+                     ('2026-11-01T10:00:00Z', '2026-11-01T10:30:00Z', 'github.com', '', 'Repo'), ('2026-11-02T10:00:00Z', '2026-11-02T10:30:00Z', 'example.com', '', '');
+                 INSERT INTO app_span (started_at, ended_at, app) VALUES ('2026-11-01T10:00:00Z', '2026-11-01T10:30:00Z', 'Preview');
+                 INSERT INTO app_rule (key, name, mode) VALUES ('example.com', 'Example', 'study');
+                 INSERT INTO day_total VALUES ('2026-11-01', 60, 1800), ('2026-11-02', 1800, 0);",
+            ).unwrap();
+            let before = rows(&conn);
+            init_db(&conn).unwrap();
+            let after: Vec<String> = rows(&conn).into_iter().map(|r| if r.starts_with("activity_span") { r.replace(", Null, Null, Null]", "]") } else { r }).collect();
+            assert_eq!((after, version(&conn).unwrap(), schema(&conn)), (before, 7, schema(&fresh)), "{from}");
+            // a page from before has no guess; only a mode can be one
+            assert!(conn.query_row("SELECT count(*) FROM activity_span WHERE guess IS NULL AND sure IS NULL", [], |r| r.get::<_, i64>(0)).unwrap() == 2);
+            assert!(conn.execute("UPDATE activity_span SET guess = 'private'", []).is_err() && conn.execute("UPDATE activity_span SET guess = 'life'", []).is_ok());
+            assert!(conn.execute("INSERT INTO mode_fix (domain, title, near, mode, fixed_at) VALUES ('a', 'b', '', 'private', '')", []).is_err());
+        }
     }
 
     #[test]
@@ -435,6 +483,27 @@ mod tests {
         // no file, no data to speak of
         std::fs::remove_file(&file).unwrap();
         assert!(!open_failed_text(&rusqlite::Error::InvalidQuery, &file).contains("still"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_site_made_private_is_gone_from_the_bytes_of_the_file() {
+        let dir = std::env::temp_dir().join(format!("pet-agent-private-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("pet.db");
+        let conn = open(&file).unwrap();
+        for i in 0..900 {
+            let (url, title) = if i % 3 == 0 { ("https://bank.example/", "secretword") } else { ("https://github.com/", "Repo") };
+            crate::browser::record_page(&conn, None, &format!("{url}{i}"), &format!("{title} {i}"), 1_798_000_000 + i * 10).unwrap();
+        }
+        crate::modes::save_fix(&conn, 1, "life", false).unwrap();
+        crate::modes::save_fix(&conn, 2, "work", false).unwrap(); // the first is in its `near`
+        let found = || std::fs::read(&file).unwrap().windows(10).filter(|w| w == b"secretword").count();
+        assert!(found() > 300);
+        crate::modes::set_rule(&conn, "bank.example", "Bank", "private").unwrap();
+        assert_eq!(found(), 0);
+        drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

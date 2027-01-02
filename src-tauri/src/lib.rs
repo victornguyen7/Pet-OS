@@ -36,6 +36,8 @@ mod tray;
 
 mod modes;
 
+mod classifier;
+
 mod session;
 use session::streak_state;
 
@@ -131,6 +133,7 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             wake::start();
+            classifier::start(&dir); // before the first page
             // pages from the Chrome extension; the pet works without them
             #[cfg(unix)]
             if !fewer_parts {
@@ -264,6 +267,10 @@ pub fn run() {
             modes::modes_day,
             modes::declared_mode,
             modes::learned,
+            modes::pages_today,
+            modes::fix_page,
+            modes::fixes,
+            classifier::model_status,
             modes::keeper,
             monitor::audio_time,
             #[cfg(target_os = "macos")]
@@ -407,13 +414,13 @@ mod tests {
         let now: i64 = conn.query_row("SELECT unixepoch('now')", [], |r| r.get(0)).unwrap();
         let t = now - 1000;
         // 10 s on one page (a #fragment is the same page), 5 s on another, then a sample after a gap
-        assert!(record_page(&conn, "https://canvas.edu/a", "A", t).unwrap());
-        assert!(record_page(&conn, "https://canvas.edu/a#top", "A", t + 5).unwrap());
-        assert!(record_page(&conn, "https://canvas.edu/a", "A, renamed", t + 10).unwrap());
-        assert!(record_page(&conn, "https://docs.rs/b?q=1", "B", t + 15).unwrap());
-        assert!(record_page(&conn, "https://docs.rs/b?q=1", "B", t + 600).unwrap());
+        assert!(record_page(&conn, None, "https://canvas.edu/a", "A", t).unwrap());
+        assert!(record_page(&conn, None, "https://canvas.edu/a#top", "A", t + 5).unwrap());
+        assert!(record_page(&conn, None, "https://canvas.edu/a", "A, renamed", t + 10).unwrap());
+        assert!(record_page(&conn, None, "https://docs.rs/b?q=1", "B", t + 15).unwrap());
+        assert!(record_page(&conn, None, "https://docs.rs/b?q=1", "B", t + 600).unwrap());
         for other in ["chrome://settings", "file:///etc/passwd", "not an address"] {
-            assert!(!record_page(&conn, other, "", t + 600).unwrap());
+            assert!(!record_page(&conn, None, other, "", t + 600).unwrap());
         }
         let rows: Vec<(String, String)> = conn
             .prepare("SELECT url, title FROM activity_span ORDER BY id").unwrap()
@@ -613,7 +620,7 @@ mod tests {
         let pages: i64 = conn.query_row("SELECT count(*) FROM activity_span", [], |r| r.get(0)).unwrap();
         assert_eq!((apps, pages), (vec!["Google Chrome".to_string(), "Private".to_string()], 0));
         assert!(is_private(&conn, "Preview").unwrap() && !is_private(&conn, "com.google.Chrome").unwrap());
-        assert!(!browser::record_page(&conn, "https://canvas.school.edu/a", "A", now).unwrap());
+        assert!(!browser::record_page(&conn, None, "https://canvas.school.edu/a", "A", now).unwrap());
     }
 
     #[test]

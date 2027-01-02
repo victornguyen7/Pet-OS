@@ -427,7 +427,7 @@ mod tests {
         let buttons = ["Work", "Study", "Relax", "Life"].map(|mode| serde_json::json!({ "answer": mode.to_lowercase(), "text": mode }));
         let card = serde_json::json!({
             "id": 3, "kind": "page", "top": "What is this app for?", "title": "Preview", "sub": "I'll remember your answer for the whole app.",
-            "left": "", "late": false, "rows": [], "buttons": buttons, "key": "com.apple.preview",
+            "left": "", "late": false, "rows": [], "buttons": buttons, "key": "com.apple.preview", "guess": null,
         });
         let expected = serde_json::json!({
             "pose": "nudging", "headphones": false, "glance": false, "middle": true, "urgent": false, "text": "a", "card": card, "waiting": 0, "on_break": false,

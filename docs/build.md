@@ -28,7 +28,7 @@ Where the build stands. Read this first, then `spec.md` (what), `architecture.md
 | 3.2 | Tauri update, the notch strip and the drift pet | Done, tested by a second agent, fixes retested by a third; hand checks wait for the user |
 | 3.3 | The cards | Done, tested by a second agent, fixes retested by a third; hand checks wait for the user |
 | 3.4 | The black app window; issues 41 to 44 | Done, tested by a second agent; hand checks wait for the user |
-| 3b | Classifier and fixes; issues 45 to 47 | In progress |
+| 3b | Classifier and fixes; issues 45 to 52 | Done, tested by a second agent, fixes retested by a third; issues 53 to 55 in progress, then a new app for the user |
 | 4 | Move the history, measure a day | Not started |
 | 4b | Retraining from fixes | Waits for a few weeks of fixes |
 | 5 | Agent | Dropped: the user's own classifier is the only model |
@@ -43,6 +43,7 @@ npm ci                                  # once, and after package-lock.json chan
 npm run build                           # type check, and bundle the windows
 npm test                                # the hours of the timeline
 (cd src-tauri && cargo build)
+(cd src-tauri && cargo test -- --ignored same_answers --nocapture)   # the classifier answers as Python does; needs data/, after training/export_json.py
 (cd src-tauri && cargo test)            # some tests use the real Keychain, under com.hiennguyen.petagent.test*
 npm run tauri dev                       # starts the dev app, "Pet Agent Dev", with pet.db in this folder
 npm run tauri build -- --bundles app --config src-tauri/tauri.daily.conf.json   # the daily app, for /Applications
@@ -55,7 +56,7 @@ npm run tauri build -- --bundles app --config src-tauri/tauri.daily.conf.json   
 
 ## Needs the user
 
-Checks nobody else can do. Everything takes about an hour and a half, after a build of a few minutes: the window 15 minutes, the notch and its cards 50, staying on 25. If time is short, do the six marked **(matters most)**, about 45 minutes. Write down any point that fails, with its number.
+Checks nobody else can do. Everything takes about an hour and three quarters, after a build of a few minutes: the window 15 minutes, the notch and its cards 50, staying on 25, the classifier 15. If time is short, do the eight marked **(matters most)**, about an hour. Write down any point that fails, with its number.
 
 **Before you start**
 
@@ -107,13 +108,28 @@ Do not open the app inside `release/`: macOS would start it from there from then
 17. **Off switch.** In Settings turn "Stay on all the time" off. The pet stays, and `ls ~/Library/LaunchAgents | grep petagent` prints nothing. Turn it on again: the line prints the file.
 18. **Log in again (matters most).** Save your work: this logs you out. In Settings, under "Permissions", choose "Ask macOS for it" and allow Pet Agent, if it does not say "allowed" yet. Then log out and in. The pet is there within about 3 seconds, without the app window, and Settings says "allowed".
 
+**The classifier and fixes (step 3b)**
+
+Put the model beside the daily app's data, then Quit Pet Agent and open it again, because the file is read at the start. Only you can read it. The first line is needed once for each newly trained model.
+
+```bash
+~/PetAgent/.venv/bin/python ~/PetAgent/training/export_json.py
+install -m 600 ~/PetAgent/data/model.json ~/Library/"Application Support"/com.hiennguyen.petagent/model.json
+```
+
+Points 19 to 21 also need the Chrome extension: load `extension/` as described under "Commands", open a page on GitHub or Google Docs, and say yes when it asks about the site.
+
+19. **The model (matters most).** Settings, "What the pet has learned", says "In use: your classifier from December 30, 2026". Open a page on the site you allowed, and wait a minute: in Day, under "Pages today", it has a mode with "a guess", or "Unknown".
+20. **One click (matters most).** Pick another mode for the newest page: the button lights up, and the timeline and the total follow at once, without 3 minutes. Quit and open the app: it is still so. "Forget" the page in Settings: the guess is back.
+21. **A question about one page.** With the eyes closed, and after every waiting card is answered, leave a page that says "Unknown" in front for 3 minutes, on a site with all kinds of pages: GitHub, Google Docs, a Google search, ChatGPT or Claude. Within a minute more a card asks "What is this page for?" with one button outlined. On a site the pet does not know, the card asks about the whole site instead. If no page is "Unknown", skip this. From the second day on, one card a day asks about a page of the day before that you have not labeled, without a guess.
+
 **Later, in daily use**
 
 - **Calendar.** For Google sign-in, give the daily app its own copy of the client file, which only you can read, then choose "Sign in with Google" in Settings. It needs no restart.
   `install -m 600 ~/PetAgent/google_client.json ~/Library/"Application Support"/com.hiennguyen.petagent/google_client.json`
   Then turn Wi-Fi off and choose "Sync now": Settings shows the error. Turn it on and sync again: the error is gone.
 - **A task's page (from step 3.1 on).** With Canvas connected, choose "Open" beside a task: the assignment itself opens in the browser, not a calendar page.
-- **Chrome pages.** Load `extension/` as described under "Commands". It asks about each site again.
+- **Chrome pages.** With the extension from point 19, it asks about each site again.
 - **A night.** Close the lid in the evening with windows open. In the morning yesterday and today show nothing for the night, and Settings shows a sync from about a minute after you opened the lid. Up to 5 minutes too much would be issue #21.
 - **Idle.** After 6 minutes without touching the Mac, and no sound in Chrome, the slime is an outline with closed eyes.
 
@@ -327,3 +343,49 @@ The names must end in `petagent`: `com.hiennguyen.pet` is Study Pet. In Keychain
   - **Checks:** `cargo test` 133 and the fetcher's 1 passed, 2 skipped; `npm test` 3; `npm run build` passes, `npm audit` is clean, no private data in the diff or the new files.
   - **Not checked:** real clicks and dragging, the corners by eye, VoiceOver itself, full screen, an outside screen, and a signed release build.
 - **Jan 1, 2027 · lead:** 3.4 passed and is committed, so step 3 is complete. The installable app in `release/` is built from that commit. #45 to #47 go into 3b.
+- **Jan 1, 2027 · builder, step 3b:** the classifier in the app (`src-tauri/src/classifier.rs`, `training/export_json.py`), one-click fixes, questions about one page, database step 7. #45 to #47 fixed, waiting for a test. No new crate. L-4 is not built; what it needs is stored in `mode_fix`.
+  - **The model** is the saved one of experiment 7: scored again on `random5`, it gives the same 89%, macro F1 0.887, and 85 right of 93 answered. Nothing was trained.
+  - **Rust against Python:** 1,328 labeled pages, 857 unlabeled pages that were open beside them, 20,000 made-up mixes and 60 tricky titles: the same answer at 60% in all 22,245, largest gap 0.0000000025. There are no other unlabeled visits in `data/`. Words, spaces and lower case were compared for all 1,112,064 characters: only letters newer than Python's Unicode table differ. The names before a page were the same as in `pick_visits.py` for 11,837 made-up pages.
+  - **Nothing else changed:** 300,000 random days and 7.3 million keeper samples without fixes and guesses gave the last commit's answers.
+  - **Decisions:** in `architecture.md`, "What is in front", "The classifier", "A card" and "Data". A third new column, `least`, keeps past days as they were when a later model has another cutoff. "Pages today" in Day is the place for fixes.
+  - **Known:** a page that is guessed to be Relax counts as drift. Study Pet's learned answers decided 220 of the 1,328 labeled visits, on 53 sites; until the history is moved (step 4), the classifier is asked there.
+  - **Checks:** `cargo test`: 158 passed, 0 failed, 3 skipped (one is the comparison above, run by itself), and the fetcher's 1; 25 are new. `npm test`: 3 passed. `npm run build` passes. In Chrome without a window, with made-up data: the cards, Day, Settings, one click, the focus kept, "Forget".
+  - **Real app,** a copy with its own identifier, HOME, made-up model and no Keychain, shortcuts or monitor, for about 15 seconds on an idle Mac, since deleted: pages sent through the Chrome socket got their guess, a fix changed the day at once, and a wrong mode and an unknown page were refused.
+  - **Not checked:** real clicks, a real day with the real model in the app, VoiceOver, the cards in the real notch, and a release build.
+- **Jan 1, 2027 · lead:** the user decided that a guess causes drift only from 85% (`spec.md`, "Focus keeper"). Not in the code yet: a fixer adds it after the test of 3b.
+- **Jan 1, 2027 · tester, step 3b:** not ready to commit: #48 and #49 (medium, a few lines each) come first, with the 85% rule. New and low: #50 to #52. #45 to #47 closed.
+  - **Checks:** `cargo test`: 158 passed, 0 failed, 3 skipped, and the fetcher's 1. `npm test`: 3 passed. `npm run build` gives the same files as `dist/`, `npm audit` finds nothing.
+  - **The model** is the one of experiment 7, with the weights unchanged to 9 digits. Own comparison, without the builder's check file: all 1,328 labeled pages the same at 60%, largest gap 0.0000000018. Of 25,044 made-up ones 12 differ by more than 0.0001, and 1 of these in its answer; all 12 have a letter that Python's older Unicode table does not know. Test pages through Rust: 89 of 100 right, 85 of 93 when sure.
+  - **Through the app's own lists,** without learned answers, 90 of the 100 test pages get a mode and 85 of these are right. Guessed Relax: 13 from 60%, 11 from 85%, all right.
+  - **The names before a page** are as in `pick_visits.py` for 7,995 made-up pages, and were the same live, with restarts, gaps and Private sites, for 1,867.
+  - **The 85% rule** fits in one place, `page_signals` in `modes.rs`: the only way a guess reaches the keeper. `sure` is stored with the page, but only the mode is handed on. Tried in a copy as one `CASE`: right for Reddit too.
+  - **Signals:** 14,400 combinations as documented, the gate before all. Without model and fixes, 60,000 random days, 3.4 million keeper samples and 4,875 card checks are as in the last commit.
+  - **Step 7:** from versions 3 (Study Pet's own code), 4, 5, 6 and new: the same tables, every row kept, the copy whole, a failure undone, a second start without a change. 200,000 pages take 0.6 to 1.3 seconds.
+  - **The list with 1 page while the command gave 2:** the window draws its lists again once a minute and after a click. A page noted in between is missing until then. Nothing is lost.
+  - **Real app,** a release build with its own identifier, HOME and a made-up model of 2.5 MB, no Keychain, four runs of 26 seconds on an unlocked screen: 37 MB with the model and 33 without, about 1% of a processor, 3 ms for each new title. The app in front did not change, also with a card open, and none of its windows had the keyboard.
+  - **Private data:** no site or title of `data/` in the changes, the new files, `dist/` or the built app. Three general product names match, and all were public before.
+  - **Not checked:** real clicks and keys in the real window, VoiceOver, a drift from a guess in the real app (only in the rules), a real day with the real model.
+- **Jan 1, 2027 · lead:** paused at the user's request after the test of 3b. Steps 0 to 3 are pushed. 3b is only in the working tree, uncommitted: do not reset or stash it. Next:
+  1. A new agent fixes #48 and #49 (medium), #50 to #52, and builds the 85% rule in `page_signals` in `modes.rs`, as the tester's report says: a guessed Relax under 0.85 goes to the keeper as "unsure"; labels and the streak stay at 60%.
+  2. Another agent retests; then commit, a new app in `release/`, and the command for `model.json`.
+  3. Step 4, built and tested on made-up data. Study Pet's real data is read only after the user says yes.
+  - If `git push` hangs, the network blocks port 22: use ssh.github.com on port 443 for that push.
+- **Jan 1, 2027 · fixer, after the test of 3b:** the 85% rule is in, and #48 to #52 are fixed, waiting for a test. No new crate, table or column.
+  - **The 85% rule** is one `CASE` in `page_signals` (`VERY_SURE` in `modes.rs`). A Relax guess from 60 to 85% is an unknown page for the keeper, so it also ends the "15 minutes of Relax in a row", and with the keeper off the pet does not look relaxed on it.
+  - **Decision, changed from the builder's:** a page fixed before it was asked about is no longer a test, because the guess may have been in view. Only the first answer, on the card without a guess, is one. The test therefore has fewer of the mistakes the user notices: L-4 has to allow for that.
+  - **Decision:** "(3) Chat" and "Chat" are one page when a fix is looked up, up to three digits. Other changing titles are new pages with a guess. A fix still covers all of the stretch it was made on, with the titles that stretch had before.
+  - **Known:** a title that goes back and forth between a labeled and another one adds a stretch at each sample: in 8 hours 5,760 rows, 1.1 MB, and 57 ms to label the day in a debug build. Cards still treat "(1) Chat" and "(2) Chat" as two pages until one is fixed.
+  - **Old copies, for the lead to decide, not built:** the smallest way is to delete each `pet.db.v*` beside `pet.db` once it is 30 days old, in `open` in `db.rs`, and to run `VACUUM` once then, for what older versions deleted. About 10 lines. Cleaning one site inside each copy needs code for every old version.
+  - **`secure_delete` costs nothing that can be measured:** 200,000 pages, 50,000 of them made Private: 0.5 to 0.6 s with and without it, and 0.4 ms for each sample. Without it the name was still 103,315 times in the file, with it 0 times.
+  - **Against the code before:** the same labels, totals and streak in 1,500 random days without fixes (3.6 million samples) and 300 with fixes and steady titles. With fixes and changing titles, no sample noted after a fix was under another page's fix; before, 2,985 of 360,415 were. In 40,000 signals only Relax from 60 to 85% differs. In 12,000 card checks no page waited twice (176 before), and no answer given elsewhere was a test.
+  - **Checks:** `cargo test`: 169 passed, 0 failed, 3 skipped, and the fetcher's 1; 11 are new. The comparison with Python: the same answer for all 22,245 pages, largest gap 0.0000000025. `npm test`: 3 passed. `npm run build` passes.
+  - **Not checked:** the real app and Chrome, the new line in Settings by eye, and a release build.
+- **Jan 1, 2027 · tester, fixes of step 3b:** the 85% rule and #48 to #52 pass and are closed. 3b can be committed. New: #53 (low to medium, a few lines, better before the user labels many pages), #54 and #55 (low). `release/` still holds the app from before the fixes: build it again first.
+  - **The 85% rule:** 7,296 combinations of site, sureness, guess, fix, answer and declaration, from the stored page to the ladder, as in `spec.md`; the day's totals go by 60% only. A long evening between 60 and 85% is acceptable, because it is rare and as on an unknown page: #54.
+  - **Against the code before:** 900 random days and 675,884 samples without fixes gave the same stretches and guesses as `record_page` before the fixes, and without a model the same labels as the last commit. The keeper answered as the last commit's in 2.25 million samples.
+  - **Step 7** from versions 0 to 6 and new, with 5 and 30,000 pages: every row kept, the copy whole, the tables as in a new file, 0.25 seconds at most.
+  - **Real app,** a release build with its own identifier, HOME, a made-up model and clock, no Keychain, 23 seconds on an unlocked screen: 70% did not nudge, 90% did, and a fix through the command of Day ended the nudge at the next look. The app in front never changed.
+  - **Checks:** `cargo test`: 169 passed, 0 failed, 3 skipped, and the fetcher's 1. Same answers as Python for all 22,245 pages. `npm test`: 3 passed. `npm run build` passes, `npm audit` finds nothing. No string of `sites.json` and no site of `data/` in the changes, the new files or `dist/`; the only titles are general words.
+  - **Hand checks:** right as they are. Nothing in them tries a nudge from a guess. Someone who installs for the first time must open the app once before the `model.json` lines, which their place after point 18 ensures.
+  - **Not checked:** real clicks and keys, whether one of our windows had the keyboard while the other app stayed in front, VoiceOver, a real day with the real model, and how often real pages come back the next day.
+- **Jan 1, 2027 · lead:** 3b passed and is committed. #53 to #55 are fixed before the next app goes into `release/`, which still holds step 3 alone.

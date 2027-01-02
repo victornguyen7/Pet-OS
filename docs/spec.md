@@ -148,7 +148,7 @@ The classifier is a finished file and does not change while the app runs. The ap
 
 | ID | Requirement | Status |
 | --- | --- | --- |
-| L-1 | **One-click fix.** The Day view and the page-label card let the user pick Study, Work, Relax or Life. The current stretch changes at once, without the 3-minute wait. The same page (same site and title) gets that mode from then on; the newest fix wins. | New |
+| L-1 | **One-click fix.** The Day view and the page-label card let the user pick Study, Work, Relax or Life. The current stretch changes at once, without the 3-minute wait. The same page (same site and title, whatever counter such as "(3)" stands in front) gets that mode from then on; the newest fix wins. If the title changes to another one, the time before the change keeps the fix, and the new title is a new page. | New |
 | L-2 | **Fixes are kept as labels.** Each fix on an allowed page is stored with what the classifier reads: the site, the title and the titles from the 10 minutes before. Nothing Private is stored. Settings lists the fixes under "What the pet has learned", and each can be deleted. | New |
 | L-3 | **Only the user's word counts.** The classifier's own guesses are never used as labels, and a guess left unfixed is not taken as right. | New |
 | L-4 | **Weekly retraining.** Uses the hand labels plus the fixes, with newer labels counting more. Some of the user's answers are kept out of training as a test. The new file replaces the old one only if it does at least as well on that test, and the old one is kept as a backup. It is run by hand at first, on the user's computer. | New |
@@ -166,6 +166,7 @@ The classifier is a finished file and does not change while the app runs. The ap
 
 - **On** by itself after 5 minutes of Study or Work.
 - **Off** after 15 minutes of Relax in a row, after 5 minutes away, or when the user says they are relaxing.
+- **A guess may nudge only when it is very sure** (decided on Jan 1, 2027). From 60% a guess labels the day (B-2), but a page guessed Relax counts as drift only from 85%. Between the two the keeper treats it as an unknown page: it is neither drift nor a reason to turn the keeper on, and, like anything that is not drift, it ends "Relax in a row", so the 15 minutes start again after it. The day still counts it as Relax. A fix, an answer and the author's own site lists are not guesses and need no 85%. Reddit stays drift by its own rule unless an answer, a fix or a guess of at least 60% says that the page is something else.
 - **Drift** is a Relax app or site, YouTube's home page, feeds or Shorts, Reddit (see "Activity modes"), or a music app past its 60 s.
 
 | Step | After | What the pet does |
@@ -253,7 +254,7 @@ None is committed, and none needs a model. Each is a small addition once always-
 
 **Private by default:** password managers, chat and mail apps, incognito windows in Chrome, any focused password field, and anything the user marks Private.
 
-**Known holes, carried over:** private windows in browsers other than Chrome are not detected, and an unlisted app is named before the user is asked about it.
+**Known holes, carried over:** private windows in browsers other than Chrome are not detected, and an unlisted app is named before the user is asked about it. An update keeps a copy of the older data, `pet.db.v6` for example. What becomes Private later stays in that copy, until the user deletes the file.
 
 **What always-on changes:** the pet now records from login without being opened that day. The menu bar icon (A-8), the stored look-away (A-10) and a real Quit (A-4) are therefore part of the first version, not extras.
 
@@ -397,8 +398,9 @@ Study Pet has the same CPU and memory targets, but its docs record no measuremen
 | 3 | Does Pet Agent replace Study Pet, or do both stay? | Replace it after step 4 |
 | 5 | The pet's name | Still open from Study Pet |
 | 6 | Which license? | MIT, the simplest choice |
-| 8 | Should the page-label card also ask about one random page a day? | Yes, from step 3b, as one of the 3 a day (N-4). Users fix only the mistakes they notice, so fixes alone cannot show the real accuracy. These answers would be the test in L-4 |
 | 11 | When does the black app get a light version? | Not now. Look again after step 4 |
+
+**Decided in step 3b, Jan 1, 2027:** the page-label card asks about one random page a day, as one of the 3 (N-4), because users fix only the mistakes they notice; it is a page of the day before, and the card shows no guess, so that the answer is a fair test for L-4. A page the user has labeled already is left out, because the guess may have been in view then; and one page never waits on two cards. A fix also changes past days on which the same page was open; a model file never does.
 
 **Decided on Dec 31, 2026, before the build:** the author's trained classifier is the only model, which drops the plain-language agent and step 5; Study Pet's history is imported and Pet Agent's page fixes are kept; the classifier's guess is saved with each page; LinkedIn is Life, and old days are recounted only where the new rules conflict; Cmd+Q and the Canvas address get the smallest fix that works.
 

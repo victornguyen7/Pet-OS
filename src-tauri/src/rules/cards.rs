@@ -3,7 +3,9 @@
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
+use super::labels::Mode;
 use crate::tasks::{minutes_text, Task};
 
 /// An open card shrinks into the notch after this long.
@@ -66,7 +68,7 @@ pub(crate) fn reasons(tasks: &[Task], now: NaiveDateTime, active: Option<i64>) -
     let today = now.date();
     let mut out = Vec::new();
     for t in tasks {
-        let (kind, key) = if t.soon {
+        let (kind, key) = if t.soon && !t.removed {
             (Kind::Due, format!("due:{}:{today}", t.id))
         } else if t.ask_submitted && !t.asked_since_due {
             // a new due time that passes is a new question
@@ -93,7 +95,7 @@ pub(crate) fn reasons(tasks: &[Task], now: NaiveDateTime, active: Option<i64>) -
 pub(crate) struct Waiting {
     pub(crate) id: i64,
     pub(crate) kind: Kind,
-    pub(crate) about: Option<String>, // a task's id, or the key of an app or site
+    pub(crate) about: Option<String>, // a task's id, the key of an app or site, or a page as `page_of` in cards.rs reads it
     pub(crate) opened: bool,          // it has opened by itself once; now it sits in the notch
 }
 
@@ -144,7 +146,8 @@ pub(crate) struct Card {
     pub(crate) late: bool,                  // `sub` is about something overdue
     pub(crate) rows: Vec<(String, String, bool)>, // the other tasks, when each is due, and whether it is overdue
     pub(crate) buttons: Vec<Button>,
-    pub(crate) key: String, // on a page label: the app or site, as in app_rule
+    pub(crate) key: String,         // on a label for a whole app or site: its key, as in app_rule
+    pub(crate) guess: Option<Mode>, // on a label for one page: the button to outline
 }
 
 impl Card {
@@ -197,7 +200,7 @@ pub(crate) fn task_card(id: i64, kind: Kind, about: Option<i64>, tasks: &[Task],
     let t = all.first()?;
     let (due, late) = (when(t, today), overdue(t));
     let left = if late { String::new() } else { minutes_text(t.left_min.unwrap_or(0.0)) };
-    let (title, later, key) = (full_name(t), button("later", "Remind me later"), String::new());
+    let (title, later, key, guess) = (full_name(t), button("later", "Remind me later"), String::new(), None);
     Some(match kind {
         Kind::Tasks => Card {
             top: format!("{} task{} left", all.len(), if all.len() == 1 { "" } else { "s" }),
@@ -212,7 +215,7 @@ pub(crate) fn task_card(id: i64, kind: Kind, about: Option<i64>, tasks: &[Task],
                 shown.chain((!more.is_empty()).then(|| (format!("+{} more", more.len()), count, old > 0))).collect()
             },
             buttons: vec![start(t), if now.hour() < EVENING { button("evening", "Remind me at 8 PM") } else { later }],
-            id, kind, title, key,
+            id, kind, title, key, guess,
         },
         Kind::Due => Card {
             top: "Due soon".into(),
@@ -221,7 +224,7 @@ pub(crate) fn task_card(id: i64, kind: Kind, about: Option<i64>, tasks: &[Task],
             late,
             rows: vec![],
             buttons: vec![start(t), later],
-            id, kind, title, key,
+            id, kind, title, key, guess,
         },
         Kind::Submitted => Card {
             top: "Did you submit it?".into(),
@@ -230,15 +233,13 @@ pub(crate) fn task_card(id: i64, kind: Kind, about: Option<i64>, tasks: &[Task],
             late: false, // a question, not a warning
             rows: vec![],
             buttons: vec![button("yes", "Yes"), button("no", "Not yet")],
-            id, kind, title, key,
+            id, kind, title, key, guess,
         },
         Kind::Drift | Kind::Page => return None,
     })
 }
 
 /// The question about an app or a site nothing knows; the answer holds for all of it.
-// Step 3b: the card about one page on a mixed site is made here too ("What is this page for?", the page's title,
-// its site). The classifier's guess goes into `sub` ("Looks like work to me.") and marks one of the buttons.
 pub(crate) fn page_card(id: i64, key: &str, name: &str, site: bool) -> Card {
     let what = if site { "site" } else { "app" };
     Card {
@@ -250,8 +251,37 @@ pub(crate) fn page_card(id: i64, key: &str, name: &str, site: bool) -> Card {
         left: String::new(),
         late: false,
         rows: vec![],
-        buttons: ["Work", "Study", "Relax", "Life"].map(|mode| button(mode.to_lowercase(), mode)).into(),
+        buttons: mode_buttons(),
         key: key.into(),
+        guess: None,
+    }
+}
+
+fn mode_buttons() -> Vec<Button> {
+    ["Work", "Study", "Relax", "Life"].map(|mode| button(mode.to_lowercase(), mode)).into()
+}
+
+/// The question about one page. `guess`: the classifier's, when it was asked and not sure. `day`: when a random page
+/// was open; that card never shows a guess, because its answer is to test the classifier and must not follow it.
+pub(crate) fn one_page_card(id: i64, title: &str, site: &str, guess: Option<Mode>, day: Option<(NaiveDate, NaiveDate)>) -> Card {
+    let looks = guess.and_then(|mode| json!(mode).as_str().map(|mode| format!("Looks like {mode} to me.")));
+    let sub = match day {
+        Some((day, today)) if (today - day).num_days() == 1 => format!("{site}, yesterday"),
+        Some((day, _)) => format!("{site}, {}", day.format("on %a, %b %-d")),
+        None => [Some(format!("{site}.")), looks].into_iter().flatten().collect::<Vec<_>>().join(" "),
+    };
+    Card {
+        id,
+        kind: Kind::Page,
+        top: if day.is_some() { "What was this page for?".into() } else { "What is this page for?".into() },
+        title: if title.is_empty() { site.into() } else { title.into() },
+        sub,
+        left: String::new(),
+        late: false,
+        rows: vec![],
+        buttons: mode_buttons(),
+        key: String::new(),
+        guess: guess.filter(|_| day.is_none()),
     }
 }
 
@@ -264,7 +294,7 @@ pub(crate) struct Next {
 }
 
 pub(crate) fn next_task(tasks: &[Task], today: NaiveDate) -> Option<Next> {
-    let ahead = tasks.iter().filter(|t| !t.done && t.left_min.is_some_and(|left| left > 0.0));
+    let ahead = tasks.iter().filter(|t| !t.done && !t.removed && t.left_min.is_some_and(|left| left > 0.0));
     let t = ahead.min_by(|a, b| a.left_min.partial_cmp(&b.left_min).unwrap_or(std::cmp::Ordering::Equal))?;
     Some(Next { id: t.id, title: t.title.clone(), due: when(t, today) })
 }
@@ -274,7 +304,7 @@ pub(crate) fn next_task(tasks: &[Task], today: NaiveDate) -> Option<Next> {
 pub(crate) fn drift_card(voice: &str, min: i64, what: &str, task: Option<&Next>) -> Card {
     // the name last: it can be long, and is cut at its end
     let (title, line) = match voice {
-        "sassy" => (format!("{min} minutes and counting on {what}"), "The work is still waiting."),
+        "sassy" => (format!("{min} minutes deep in {what}"), "The work is still waiting."),
         "roast" => (format!("{min} minutes of {what}?"), "The work won't finish itself."),
         _ => (format!("{min} minutes on {what}"), "Ready to get back to it?"),
     };
@@ -293,6 +323,7 @@ pub(crate) fn drift_card(voice: &str, min: i64, what: &str, task: Option<&Next>)
         rows: vec![],
         buttons,
         key: String::new(),
+        guess: None,
     }
 }
 
@@ -473,6 +504,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_task_that_is_gone_is_never_due_soon_nor_led_back_to() {
+        let now = at("2027-01-04 10:00");
+        let soon = task(7, "Quiz", "2027-01-04", Some("11:30"), now);
+        let gone = Task { removed: true, ..task(7, "Quiz", "2027-01-04", Some("11:30"), now) };
+        assert!(reasons(&[soon], now, None).iter().any(|r| r.kind == Kind::Due));
+        assert_eq!(reasons(&[gone], now, None), []); // so a card that waits for it closes too
+        let all = [Task { removed: true, ..task(7, "Quiz", "2027-01-04", Some("11:30"), now) }, task(8, "Essay", "2027-01-05", None, now)];
+        assert_eq!((next_task(&all, now.date()).map(|next| next.id), next_task(&all[..1], now.date())), (Some(8), None));
+    }
+
+    #[test]
+    fn what_the_card_about_one_page_says() {
+        let day = |text: &str| text.parse::<NaiveDate>().unwrap();
+        let unsure = one_page_card(3, "Repo", "GitHub", Some(Mode::Work), None);
+        assert_eq!((unsure.top.as_str(), unsure.title.as_str(), unsure.sub.as_str(), unsure.guess), ("What is this page for?", "Repo", "GitHub. Looks like work to me.", Some(Mode::Work)));
+        assert!(unsure.has("life") && !unsure.has("private") && unsure.key.is_empty());
+        assert_eq!(one_page_card(3, "", "GitHub", None, None).title, "GitHub"); // a page without a title
+        // the random page: nothing on it shows what the classifier thinks
+        let test = one_page_card(3, "Repo", "GitHub", Some(Mode::Work), Some((day("2027-01-03"), day("2027-01-04"))));
+        assert_eq!((test.top.as_str(), test.sub.as_str(), test.guess), ("What was this page for?", "GitHub, yesterday", None));
+        assert_eq!(test, one_page_card(3, "Repo", "GitHub", Some(Mode::Relax), Some((day("2027-01-03"), day("2027-01-04")))));
+        assert_eq!(one_page_card(3, "Repo", "GitHub", None, Some((day("2027-01-03"), day("2027-01-05")))).sub, "GitHub, on Sun, Jan 3");
+    }
+
+    #[test]
     fn did_you_submit_it_opens_once_an_hour() {
         use Kind::*;
         let all = [waiting(1, Submitted, false), waiting(2, Submitted, false), waiting(3, Page, false)];
@@ -494,6 +550,7 @@ pub(crate) mod tests {
         assert_eq!((alone.sub.as_str(), alone.buttons.len(), alone.has("break")), ("Ready to get back to it?", 1, true));
         let titles: std::collections::BTreeSet<String> = ["gentle", "sassy", "roast"].map(|v| drift_card(v, 5, "X", None).title).into();
         assert_eq!(titles.len(), 3);
+        assert_eq!(drift_card("sassy", 5, "Instagram", None).title, "5 minutes deep in Instagram");
         let page = page_card(3, "com.apple.preview", "Preview", false);
         assert_eq!((page.top.as_str(), page.buttons.len()), ("What is this app for?", 4));
         assert!(page.has("life") && !page.has("private"));

@@ -108,7 +108,7 @@ mod tests {
             for now in [1000, 1005, 1010].into_iter().chain((woke..=woke + 30).step_by(5)).filter(|now| !just_slept(*now, slept_at)) {
                 crate::monitor::record_app(&conn, "Preview", None, now).unwrap();
                 crate::monitor::record_audio(&conn, now).unwrap();
-                crate::browser::record_page(&conn, "https://example.com/", "A", now).unwrap();
+                crate::browser::record_page(&conn, None, "https://example.com/", "A", now).unwrap();
             }
             for table in ["app_span", "audio_span", "activity_span"] {
                 let sql = format!("SELECT count(*), max(unixepoch(started_at) < {woke} AND unixepoch(ended_at) > {slept_at}) FROM {table}");

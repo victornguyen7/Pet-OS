@@ -229,7 +229,8 @@ pub(crate) fn start(app: AppHandle) {
                     record_app(&conn, name, bundle, now)?;
                     // what the drift check needs: the same thing the gate let through, and the user's rules
                     let (domain, url) = if chrome && !private { crate::browser::front_page(now) } else { None }.unzip();
-                    let front = Thing { app: Some(name.into()), bundle_id: bundle.map(Into::into), domain };
+                    let (fix, guess) = url.as_ref().map_or(Ok((None, None)), |url| crate::modes::page_signals(&conn, url))?;
+                    let front = Thing { app: Some(name.into()), bundle_id: bundle.map(Into::into), domain, fix, guess };
                     let block = crate::db::setting(&conn, "block_drift")?.as_deref() == Some("1");
                     Ok((block, front, url, crate::modes::rule_map(&conn)?, crate::modes::declared(&conn)?, crate::modes::break_after(&conn)?))
                 })

@@ -1,16 +1,17 @@
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Mutex;
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::browser::{audio_on, idle_secs, nobody_there, paused, save_until};
 use crate::db::{lock, setting, Db};
-use crate::modes::{modes_day, set_rule, site_name, KEEPER_ON};
+use crate::modes::{modes_day, save_fix, set_rule, site_name, KEEPER_ON};
 use crate::notch;
-use crate::rules::cards::{first, later_secs, next_task, opens, page_card, reasons, task_card, Card, Kind, Waiting, ASK_AGAIN_SECS, DRIFT, OPEN_SECS, PAGES};
+use crate::rules::cards::{first, later_secs, next_task, one_page_card, opens, page_card, reasons, task_card, Card, Kind, Waiting, ASK_AGAIN_SECS, DRIFT, OPEN_SECS, PAGES};
+use crate::rules::labels::{mixed_site, Mode, ASK_SECS};
 use crate::tasks::{open_task, set_done, tasks, Task};
 use crate::windows::open_panel;
 
@@ -23,6 +24,88 @@ static TURN: Mutex<()> = Mutex::new(());
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%SZ', ?1, 'unixepoch')";
 
 // ---- The table ----
+
+/// `about` of a card for one page: the id of one of its stretches in activity_span. It never holds the page's name.
+/// The day's random page has a prefix of its own, because its answer is a test (L-4).
+const SPAN: &str = "span:";
+const TEST: &str = "test:"; // as long as SPAN: the queries below cut off 5 letters
+
+/// The stretch a page card is about, and whether it is the day's random page. None: it is about a whole app or site.
+fn page_of(about: &str) -> Option<(i64, bool)> {
+    let of = |prefix, test| about.strip_prefix(prefix).and_then(|id| id.parse().ok()).map(|id| (id, test));
+    of(SPAN, false).or(of(TEST, true))
+}
+
+/// Room for one more page label: ?1 is today, ?2 is PAGES.
+const ROOM: &str = "(SELECT count(*) FROM card WHERE kind = 'page' AND (closed_at IS NULL OR date(opened_at, 'localtime') = ?1)) < ?2";
+
+/// Each waiting card about one page, with that page.
+const ON_PAGES: &str = "(SELECT c.id AS card, c.about LIKE 'test:%' AS test, p.domain AS site, p.title AS name FROM card c JOIN activity_span p ON p.id = CAST(substr(c.about, 6) AS INTEGER)
+     WHERE c.closed_at IS NULL AND (c.about LIKE 'span:%' OR c.about LIKE 'test:%'))";
+
+/// One random page of yesterday that the classifier was asked about, sure or not: fixes alone only show the mistakes
+/// the user notices (L-4). Of yesterday, because then each page had the same chance; chosen once, and the first to
+/// take one of the day's three places. Pages open for a moment only are left out, as in training, and so are those the
+/// user has labeled: the guess was in view then, so that answer is no test.
+fn pick_random_page(conn: &Connection, secs: i64, today: &str) -> rusqlite::Result<()> {
+    let day: String = conn.query_row("SELECT date(?1, '-1 day')", [today], |r| r.get(0))?;
+    conn.execute(
+        &format!(
+            "INSERT OR IGNORE INTO card (key, kind, about, show_at)
+             SELECT '{TEST}' || ?3, 'page', '{TEST}' || max(id), strftime('%Y-%m-%dT%H:%M:%SZ', ?4, 'unixepoch') FROM activity_span
+             WHERE date(started_at, 'localtime') = ?3 AND sure IS NOT NULL AND lower(domain) NOT IN (SELECT key FROM app_rule WHERE mode IS NOT NULL)
+               AND (domain, title) NOT IN (SELECT domain, title FROM mode_fix) AND (domain, title) NOT IN (SELECT site, name FROM {ON_PAGES} WHERE test)
+               AND '{TEST}' || ?3 NOT IN (SELECT key FROM card) AND {ROOM}
+             GROUP BY domain, title HAVING sum(unixepoch(ended_at) - unixepoch(started_at)) > 5 ORDER BY random() LIMIT 1"
+        ),
+        (today, PAGES as i64, &day, secs),
+    )?;
+    Ok(())
+}
+
+/// One page waits on one card, also when a stretch took the title of a page that waits already: the day's test stays,
+/// because it shows no guess, else the older card.
+fn one_card_a_page(conn: &Connection, secs: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        &format!(
+            "UPDATE card SET closed_at = {NOW} WHERE id IN (
+                 SELECT a.card FROM {ON_PAGES} a JOIN {ON_PAGES} b ON a.site = b.site AND a.name = b.name AND (a.test, -a.card) < (b.test, -b.card))"
+        ),
+        [secs],
+    )?;
+    Ok(())
+}
+
+/// Asks about pages on mixed sites that the classifier was not sure of and no card waits for, each once, after as
+/// long in front as an unknown site needs.
+fn ask_about_pages(conn: &Connection, secs: i64, today: &str) -> rusqlite::Result<()> {
+    let unsure: Vec<(i64, String)> = conn
+        .prepare(&format!(
+            "SELECT max(id), domain FROM activity_span a WHERE date(started_at, 'localtime') = ?1 AND sure < least
+               AND lower(domain) NOT IN (SELECT key FROM app_rule WHERE mode IS NOT NULL)
+               AND NOT EXISTS (SELECT 1 FROM mode_fix f WHERE f.domain = a.domain AND f.title = a.title)
+               AND (domain, title) NOT IN (SELECT site, name FROM {ON_PAGES})
+             GROUP BY domain, title HAVING sum(unixepoch(ended_at) - unixepoch(started_at)) >= ?2 ORDER BY 1"
+        ))?
+        .query_map((today, ASK_SECS), |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (span, domain) in unsure {
+        if !mixed_site(&domain) && !crate::classifier::model().is_some_and(|m| m.own(&domain).is_some()) {
+            continue; // a site without a rule is asked about as a whole
+        }
+        // the key names the first stretch of this page ever, so it is the same on another day
+        conn.execute(
+            &format!(
+                "INSERT OR IGNORE INTO card (key, kind, about, show_at)
+                 SELECT '{SPAN}' || min(a.id), 'page', '{SPAN}' || ?3, strftime('%Y-%m-%dT%H:%M:%SZ', ?4, 'unixepoch')
+                 FROM activity_span a JOIN activity_span b ON a.domain = b.domain AND a.title = b.title WHERE b.id = ?3 AND {ROOM}
+                 HAVING min(a.id) IS NOT NULL"
+            ),
+            (today, PAGES as i64, span, secs),
+        )?;
+    }
+    Ok(())
+}
 
 /// Adds the cards there is a new reason for, and closes those whose reason is gone. `unknown` is from label_day.
 fn update(conn: &Connection, tasks: &[Task], unknown: &Value, now: DateTime<Local>) -> rusqlite::Result<()> {
@@ -41,27 +124,34 @@ fn update(conn: &Connection, tasks: &[Task], unknown: &Value, now: DateTime<Loca
             (secs, &r.key, json!(r.kind).as_str(), r.about),
         )?;
     }
+    pick_random_page(&tx, secs, &today)?;
     let keys: Vec<&str> = all.iter().map(|r| r.key.as_str()).collect();
     tx.execute(
         &format!(
             "UPDATE card SET closed_at = {NOW} WHERE closed_at IS NULL AND CASE kind
                 WHEN 'page' THEN about IN (SELECT key FROM app_rule WHERE mode IS NOT NULL) -- answered in the app
                     OR date(show_at, 'localtime') < date(?3, '-1 day') -- or made before yesterday: room for newer ones
+                    -- or about one page that is gone, or that the user has labeled, by itself or with its site
+                    OR (about LIKE '{SPAN}%' OR about LIKE '{TEST}%') AND NOT EXISTS (
+                        SELECT 1 FROM activity_span a WHERE a.id = CAST(substr(about, 6) AS INTEGER)
+                          AND lower(domain) NOT IN (SELECT key FROM app_rule WHERE mode IS NOT NULL)
+                          AND NOT EXISTS (SELECT 1 FROM mode_fix f WHERE f.domain = a.domain AND f.title = a.title))
                 ELSE key NOT IN (SELECT value FROM json_each(?2)) END"
         ),
         (secs, json!(keys).to_string(), &today),
     )?;
+    one_card_a_page(&tx, secs)?;
     // an app or site nothing knows, asked about once. One with a row in app_rule was answered, or asked by a bubble
     for key in unknown.as_array().into_iter().flatten().filter_map(|ask| ask["key"].as_str()) {
         tx.execute(
             &format!(
-                "INSERT OR IGNORE INTO card (key, kind, about, show_at) SELECT 'page:' || ?2, 'page', ?2, {NOW}
-                 WHERE ?2 NOT IN (SELECT key FROM app_rule)
-                   AND (SELECT count(*) FROM card WHERE kind = 'page' AND (closed_at IS NULL OR date(opened_at, 'localtime') = ?3)) < ?4"
+                "INSERT OR IGNORE INTO card (key, kind, about, show_at)
+                 SELECT 'page:' || ?3, 'page', ?3, strftime('%Y-%m-%dT%H:%M:%SZ', ?4, 'unixepoch') WHERE ?3 NOT IN (SELECT key FROM app_rule) AND {ROOM}"
             ),
-            (secs, key, &today, PAGES as i64),
+            (&today, PAGES as i64, key, secs),
         )?;
     }
+    ask_about_pages(&tx, secs, &today)?;
     tx.commit()
 }
 
@@ -80,6 +170,17 @@ fn card(conn: &Connection, w: &Waiting, tasks: &[Task], now: DateTime<Local>) ->
     let about = w.about.as_deref().unwrap_or_default();
     if w.kind != Kind::Page {
         return Ok(task_card(w.id, w.kind, about.parse().ok(), tasks, now.naive_local()));
+    }
+    if let Some((span, test)) = page_of(about) {
+        let page = conn
+            .query_row("SELECT title, domain, guess, date(started_at, 'localtime') FROM activity_span WHERE id = ?1", [span], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, String>(3)?))
+            })
+            .optional()?;
+        return Ok(page.map(|(title, domain, guess, day)| {
+            let guess = guess.and_then(|guess| serde_json::from_value::<Mode>(json!(guess)).ok());
+            one_page_card(w.id, &title, &site_name(&domain), guess, day.parse::<NaiveDate>().ok().filter(|_| test).map(|day| (day, now.date_naive())))
+        }));
     }
     let app = app_name(conn, about)?;
     Ok(Some(page_card(w.id, about, &app.clone().unwrap_or_else(|| site_name(about)), app.is_none())))
@@ -129,7 +230,12 @@ fn answer(conn: &Connection, id: i64, answer: &str, now: DateTime<Local>) -> Res
             (Kind::Submitted, "yes") => {
                 set_done(&tx, about.parse().unwrap_or_default(), true)?;
             }
-            (Kind::Page, mode) => set_rule(&tx, about, &shown.title, mode)?,
+            (Kind::Page, mode) => match page_of(about) {
+                Some((span, test)) => {
+                    save_fix(&tx, span, mode, test)?;
+                }
+                None => set_rule(&tx, about, &shown.title, mode)?,
+            },
             _ => {} // "start" and "evening" change nothing stored: the evening has a card of its own
         }
         tx.commit()
@@ -491,6 +597,160 @@ mod tests {
         assert_eq!(card(&conn, &old[0], &[], day(1)).unwrap().unwrap().key, "a.example.com");
         // then they go, asked once, and the new one has its turn
         assert_eq!(about(&refresh(&conn, &ask(&["a.example.com", "d.example.com"]), day(2))), ["d.example.com"]);
+    }
+
+    /// A page that was open for `secs` from `hour` on, `back` days ago, with what the classifier said, if anything.
+    fn page(conn: &Connection, back: u64, hour: u32, secs: i64, domain: &str, title: &str, guess: Option<(&str, f64)>) -> i64 {
+        let start = (at(hour) - chrono::Days::new(back)).timestamp();
+        conn.execute(
+            "INSERT INTO activity_span (started_at, ended_at, domain, url, title, guess, sure, least)
+             VALUES (strftime('%Y-%m-%dT%H:%M:%SZ', ?1, 'unixepoch'), strftime('%Y-%m-%dT%H:%M:%SZ', ?1 + ?2, 'unixepoch'), ?3, '', ?4, ?5, ?6, iif(?5 IS NULL, NULL, 0.6))",
+            (start, secs, domain, title, guess.map(|g| g.0), guess.map(|g| g.1)),
+        ).unwrap();
+        conn.last_insert_rowid()
+    }
+    fn fix_of(conn: &Connection, title: &str) -> Option<(String, bool)> {
+        conn.query_row("SELECT mode, test FROM mode_fix WHERE title = ?1", [title], |r| Ok((r.get(0)?, r.get(1)?))).optional().unwrap()
+    }
+
+    #[test]
+    fn an_unsure_page_is_asked_about_with_the_guess() {
+        let conn = made_up(":memory:");
+        let none = json!([]);
+        page(&conn, 0, 9, 170, "github.com", "Short", Some(("work", 0.4)));
+        page(&conn, 0, 9, 600, "github.com", "Sure", Some(("work", 0.9)));
+        page(&conn, 0, 9, 600, "github.com", "From before", None);
+        page(&conn, 0, 9, 600, "news.example.com", "Asked about as a site", Some(("work", 0.4)));
+        assert_eq!(refresh(&conn, &none, at(10)), []);
+        // the three minutes may come in parts, and the guess is the latest one
+        page(&conn, 0, 9, 100, "www.reddit.com", "Thread", Some(("study", 0.3)));
+        let last = page(&conn, 0, 9, 100, "www.reddit.com", "Thread", Some(("relax", 0.5)));
+        let all = refresh(&conn, &none, at(10));
+        assert_eq!((all.len(), all[0].kind, all[0].about.as_deref()), (1, Kind::Page, Some(format!("span:{last}").as_str())));
+        let shown = card(&conn, &all[0], &[], at(10)).unwrap().unwrap();
+        assert_eq!((shown.title.as_str(), shown.sub.as_str(), shown.guess), ("Thread", "Reddit. Looks like relax to me.", Some(Mode::Relax)));
+        // the answer is a fix for the page, no rule for the site, and it is not asked again
+        assert!(answer(&conn, all[0].id, "private", at(10)).is_err());
+        answer(&conn, all[0].id, "study", at(10)).unwrap();
+        assert!(answer(&conn, all[0].id, "work", at(10)).is_err());
+        assert_eq!((fix_of(&conn, "Thread"), crate::modes::rules(&conn).unwrap().len()), (Some(("study".into(), false)), 0));
+        assert_eq!(refresh(&conn, &none, at(11)), []);
+        // the guess itself is not a fix
+        assert_eq!(conn.query_row("SELECT count(*) FROM mode_fix", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_page_question_goes_when_the_page_is_labeled_or_gone() {
+        let conn = made_up(":memory:");
+        let spans = ["A", "B", "C", "D"].map(|title| page(&conn, 0, 9, 600, if title == "C" { "claude.ai" } else { "github.com" }, title, Some(("work", 0.4))));
+        assert_eq!(refresh(&conn, &json!([]), at(10)).len(), 3); // three, as for apps and sites
+        save_fix(&conn, spans[0], "life", false).unwrap();
+        set_rule(&conn, "claude.ai", "Claude", "private").unwrap();
+        let about = |all: Vec<Waiting>| all.into_iter().map(|w| w.about.unwrap()).collect::<Vec<_>>();
+        assert_eq!(about(refresh(&conn, &json!([]), at(10))), [format!("span:{}", spans[1]), format!("span:{}", spans[3])]);
+        set_rule(&conn, "github.com", "GitHub", "work").unwrap(); // one answer for the whole site
+        assert_eq!(refresh(&conn, &json!([]), at(10)), []);
+    }
+
+    #[test]
+    fn one_random_page_a_day_is_the_test() {
+        let conn = made_up(":memory:");
+        let none = json!([]);
+        page(&conn, 1, 9, 5, "github.com", "A glance", Some(("work", 0.9)));
+        page(&conn, 1, 9, 600, "canvas.school.edu", "A rule", None);
+        page(&conn, 1, 9, 600, "dorm.example.edu", "Own list", None);
+        page(&conn, 2, 9, 600, "github.com", "The day before", Some(("work", 0.9)));
+        page(&conn, 0, 8, 600, "github.com", "Today", Some(("work", 0.9)));
+        assert_eq!(refresh(&conn, &none, at(10)), []);
+        page(&conn, 1, 9, 6, "github.com", "Yesterday", Some(("work", 0.9)));
+        let all = refresh(&conn, &none, at(10));
+        let shown = card(&conn, &all[0], &[], at(10)).unwrap().unwrap();
+        assert_eq!((all.len(), shown.title.as_str(), shown.sub.as_str(), shown.guess), (1, "Yesterday", "GitHub, yesterday", None));
+        answer(&conn, all[0].id, "study", at(10)).unwrap();
+        assert_eq!(fix_of(&conn, "Yesterday"), Some(("study".into(), true)));
+        // one a day
+        page(&conn, 1, 9, 600, "github.com", "Another", Some(("work", 0.9)));
+        assert_eq!(refresh(&conn, &none, at(11)), []);
+        assert_eq!(refresh(&conn, &none, at(10) + chrono::Days::new(1)).len(), 1); // about "Today"
+    }
+
+    #[test]
+    fn an_answer_given_with_the_guess_in_view_is_never_the_test() {
+        // before the day's page is chosen: that page is not asked about, and another one may be
+        let conn = made_up(":memory:");
+        let span = page(&conn, 1, 9, 600, "github.com", "Repo", Some(("work", 0.4)));
+        save_fix(&conn, span, "life", false).unwrap();
+        assert_eq!((refresh(&conn, &json!([]), at(10)), fix_of(&conn, "Repo")), (vec![], Some(("life".into(), false))));
+        let other = page(&conn, 1, 9, 600, "github.com", "Other", Some(("work", 0.9)));
+        let all = refresh(&conn, &json!([]), at(10));
+        assert_eq!(all.iter().map(|w| w.about.clone().unwrap()).collect::<Vec<_>>(), [format!("test:{other}")]);
+        // while its card waits: the card goes. A click on it in the same minute is no test either
+        save_fix(&conn, other, "study", false).unwrap();
+        answer(&conn, all[0].id, "work", at(10)).unwrap();
+        assert_eq!((refresh(&conn, &json!([]), at(10)), fix_of(&conn, "Other")), (vec![], Some(("work".into(), false))));
+        page(&conn, 1, 9, 600, "github.com", "Third", Some(("work", 0.9)));
+        assert_eq!(refresh(&conn, &json!([]), at(11)), []); // one a day
+    }
+
+    #[test]
+    fn a_page_that_waits_as_the_test_is_not_asked_about_with_its_guess() {
+        let conn = made_up(":memory:");
+        let none = json!([]);
+        let about = |all: &[Waiting]| all.iter().map(|w| w.about.clone().unwrap()).collect::<Vec<_>>();
+        let first = page(&conn, 1, 9, 60, "github.com", "Repo", Some(("work", 0.4)));
+        assert_eq!(about(&refresh(&conn, &none, at(9))), [format!("test:{first}")]);
+        page(&conn, 0, 9, 600, "github.com", "Repo", Some(("work", 0.4)));
+        for hour in [10, 20] {
+            assert_eq!(about(&refresh(&conn, &none, at(hour))), [format!("test:{first}")]);
+        }
+        // the next day it waits still, so the page is not chosen a second time
+        let next = at(9) + chrono::Days::new(1);
+        let all = refresh(&conn, &none, next);
+        assert_eq!(about(&all), [format!("test:{first}")]);
+        assert_eq!(card(&conn, &all[0], &[], next).unwrap().unwrap().guess, None);
+        answer(&conn, all[0].id, "study", next).unwrap();
+        assert_eq!((refresh(&conn, &none, next), fix_of(&conn, "Repo")), (vec![], Some(("study".into(), true))));
+    }
+
+    #[test]
+    fn a_stretch_that_takes_the_title_of_a_waiting_page_leaves_one_card() {
+        let conn = made_up(":memory:");
+        let none = json!([]);
+        for title in ["A", "B"] {
+            page(&conn, 0, 9, 600, "github.com", title, Some(("work", 0.4)));
+        }
+        let all = refresh(&conn, &none, at(10));
+        assert_eq!(all.len(), 2);
+        conn.execute("UPDATE activity_span SET title = 'A'", []).unwrap();
+        assert_eq!(refresh(&conn, &none, at(10)), [all[0].clone()]); // the older one
+    }
+
+    #[test]
+    fn the_same_page_is_never_asked_about_twice_at_once() {
+        let conn = made_up(":memory:");
+        let span = page(&conn, 1, 9, 600, "github.com", "Repo", Some(("work", 0.4)));
+        conn.execute("INSERT INTO card (key, kind, about, show_at) VALUES ('span:1', 'page', 'span:1', strftime('%Y-%m-%dT%H:%M:%SZ', ?1, 'unixepoch'))", [at(9).timestamp()]).unwrap();
+        page(&conn, 0, 9, 600, "github.com", "Repo", Some(("work", 0.4)));
+        let all = refresh(&conn, &json!([]), at(10));
+        assert_eq!(all.iter().map(|w| w.about.clone().unwrap()).collect::<Vec<_>>(), [format!("test:{span}")]); // the one without a guess
+    }
+
+    #[test]
+    fn a_random_page_has_the_first_of_the_three_places_and_every_page_the_same_chance() {
+        let mut seen = std::collections::BTreeMap::<String, i32>::new();
+        for _ in 0..300 {
+            let conn = made_up(":memory:");
+            for title in ["A", "B", "C"] {
+                page(&conn, 1, 9, 600, "github.com", title, Some(("work", if title == "A" { 0.3 } else { 0.9 })));
+            }
+            for title in ["W", "X", "Y", "Z"] {
+                page(&conn, 0, 9, 600, "github.com", title, Some(("work", 0.3)));
+            }
+            let all = refresh(&conn, &json!([]), at(10));
+            assert!(all.len() == PAGES && all[0].about.as_ref().unwrap().starts_with(TEST));
+            *seen.entry(card(&conn, &all[0], &[], at(10)).unwrap().unwrap().title).or_default() += 1;
+        }
+        assert!(seen.len() == 3 && seen.values().all(|n| (60..140).contains(n)), "{seen:?}");
     }
 
     #[test]
